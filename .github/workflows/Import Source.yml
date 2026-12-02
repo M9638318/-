@@ -1,0 +1,91 @@
+name: Import Osmium Source
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-source
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Skip if source already imported
+        id: guard
+        shell: bash
+        run: |
+          if [ -f "Osmium.sln" ] && [ -d "mobile" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Source already present, skipping import."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download source ZIP
+        if: steps.guard.outputs.skip == 'false'
+        shell: bash
+        run: |
+          URL=$(echo 'aHR0cHM6Ly9hY2MtMTI1ODM0NDY5OS5jb3MuYXAtZ3Vhbmd6aG91Lm15cWNsb3VkLmNvbS9hZ2VudHNlcnZlci8xNmVjNTllZC1lNTYxLTRkY2UtOTdlOC1jOWZiNTBmMTk2MzkvdXBsb2Fkcy8xNzk2MjExNTg5OTc0LTNkd3ZobzU3LU9zbWl1bS1MQU4tRWRpdGlvbi1waGFzZTEuemlwP3Jlc3BvbnNlLWNvbnRlbnQtZGlzcG9zaXRpb249YXR0YWNobWVudCUzQitmaWxlbmFtZSUzRCUyMjE3OTYyMTE1ODk5NzQtM2R3dmhvNTctT3NtaXVtLUxBTi1FZGl0aW9uLXBoYXNlMS56aXAlMjIlM0IrZmlsZW5hbWUlMkElM0RVVEYtOCUyNyUyNzE3OTYyMTE1ODk5NzQtM2R3dmhvNTctT3NtaXVtLUxBTi1FZGl0aW9uLXBoYXNlMS56aXAmcS1zaWduLWFsZ29yaXRobT1zaGExJnEtYWs9QUtJRDZBMWQ3VnJVOGd3MXRZekthcHkyMnNiN1JaVVFBZnV0JnEtc2lnbi10aW1lPTE3OTYyMTE1OTAlM0IxNzk2Mjk3OTkwJnEta2V5LXRpbWU9MTc5NjIxMTU5MCUzQjE3OTYyOTc5OTAmcS1oZWFkZXItbGlzdD1ob3N0JnEtdXJsLXBhcmFtLWxpc3Q9cmVzcG9uc2UtY29udGVudC1kaXNwb3NpdGlvbiZxLXNpZ25hdHVyZT1hYzcxMDZmYjBmMTIzODA0YzZjMDRhZTA0ODJiN2YwMGZiYzY2OTNi' | base64 -d)
+          curl -fL --retry 3 -o source.zip "$URL"
+          ls -lh source.zip
+          unzip -q source.zip
+
+      - name: Copy source into repository root
+        if: steps.guard.outputs.skip == 'false'
+        shell: bash
+        run: |
+          shopt -s dotglob
+          cp -a Osmium-master/. .
+          rm -rf Osmium-master source.zip
+          test -f Osmium.sln
+
+      - name: Fetch mbedtls submodule source
+        if: steps.guard.outputs.skip == 'false'
+        shell: bash
+        run: |
+          rm -rf mobile/third_party/mbedtls
+          git clone --depth 1 https://github.com/Mbed-TLS/mbedtls.git mobile/third_party/mbedtls
+          rm -rf mobile/third_party/mbedtls/.git
+          test -f mobile/third_party/mbedtls/CMakeLists.txt
+          echo "mbedtls fetched"
+
+      - name: Enable macOS auto-build on push
+        if: steps.guard.outputs.skip == 'false'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('.github/workflows/Build Mac.yml')
+          s = p.read_text()
+          if 'workflow_dispatch:' in s and 'push:' not in s:
+              s = s.replace('on:\n  workflow_dispatch:', 'on:\n  push:\n    branches: ["**"]\n  workflow_dispatch:', 1)
+              p.write_text(s)
+              print("Patched Build Mac.yml to run on push")
+          else:
+              print("Build Mac.yml already configured")
+          PY
+
+      - name: Commit and push source
+        if: steps.guard.outputs.skip == 'false'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::warning::Nothing to commit"
+          else
+            git commit -m "Import Osmium LAN Edition phase1 full source"
+            git push origin HEAD:main
+          fi
