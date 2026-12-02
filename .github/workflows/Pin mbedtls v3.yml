@@ -58,7 +58,7 @@ jobs:
           echo "staged=$(git diff --cached --name-only | wc -l)" >> "$D"
           git commit -q -m "Pin mbedtls to v3.6.3 for legacy mbedtls/* API"
           echo "commit=$?" >> "$D"
-          git fetch origin main -q
+          git fetch origin +refs/heads/main:refs/remotes/origin/main -q
           git rebase origin/main > /tmp/rebaselog 2>&1
           echo "rebase=$?" >> "$D"
           tail -5 /tmp/rebaselog >> "$D"
