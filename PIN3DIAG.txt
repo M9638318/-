@@ -1,0 +1,23 @@
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+clone=0
+/tmp/mbedtls3/include/mbedtls/ctr_drbg.h
+/tmp/mbedtls3/framework/CMakeLists.txt
+replaced=OK
+staged=3497
+commit=0
+push=1
+To https://github.com/M9638318/-.git  ! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at ec2ddc7742d59bc42ea78014f952c8f872be1ae5 but expected a00c0595b1ead38720009d331ddd924d1a58ba60) error: failed to push some refs to 'https
