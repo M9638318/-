@@ -1,2 +1,0 @@
-http=200 size=22
-warning [/tmp/logs.zip]:  zipfile is empty
