@@ -21,5 +21,5 @@ staged=3497
 commit=0
 rebase=0
 Current branch main is up to date.
-push=1
-To https://github.com/M9638318/-.git  ! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at 4215c33a695be85643939ceeedcbb5d05cbad40a but expected 8b298b7b16fbd4818e27b2886d5a6f99d75e5b7b) error: failed to push some refs to 'https
+push=0
+To https://github.com/M9638318/-.git    2c9ae89..68f370d  HEAD -> main
