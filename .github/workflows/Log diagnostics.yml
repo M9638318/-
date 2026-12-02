@@ -35,9 +35,13 @@ jobs:
               -o /tmp/logs.zip -w "http=%{http_code} size=%{size_download}\n" >> "$OUT"
             rm -rf /tmp/logx && mkdir -p /tmp/logx
             unzip -oq /tmp/logs.zip -d /tmp/logx 2>>"$OUT"
-            for f in $(find /tmp/logx -type f); do
-              echo "----- $(basename "$f") -----" >> "$OUT"
-              grep -aiE 'error|failed|exception|exit code|FATAL|No such file|not found|cannot|denied|FAILED:|Process completed' "$f" | tail -35 >> "$OUT"
+            find /tmp/logx -type f -print0 | while IFS= read -r -d '' f; do
+              case "$f" in
+                *"Build Android APK"*|*"Analyze and test"*|*"Build Release app"*|*"Verify and package"*|*"Test host protocol"*|*"Fetch Dart dependencies"*|*"Run Flutter analyzer"*)
+                  echo "----- $(basename "$f") -----" >> "$OUT"
+                  grep -aiE 'error|failed|exception|exit code|FATAL|No such file|not found|cannot|denied|FAILED:|Process completed|Building|warning' "$f" | tail -30 >> "$OUT"
+                  ;;
+              esac
             done
           done
           B=$(base64 -w0 "$OUT")
