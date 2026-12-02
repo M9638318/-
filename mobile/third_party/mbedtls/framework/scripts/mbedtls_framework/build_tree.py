@@ -8,7 +8,7 @@
 import os
 import inspect
 import re
-from typing import List, Optional
+from typing import Optional
 
 def looks_like_tf_psa_crypto_root(path: str) -> bool:
     """Whether the given directory looks like the root of the PSA Crypto source tree."""
@@ -73,10 +73,10 @@ def check_repo_path():
         raise Exception("This script must be run from Mbed TLS root")
 
 def chdir_to_root() -> None:
-    """Detect the root of the Mbed TLS or TF-PSA-Crypto source tree and change to it.
+    """Detect the root of the Mbed TLS source tree and change to it.
 
-    The current directory must be up to two levels deep inside an Mbed TLS or
-    TF-PSA-Crypto source tree.
+    The current directory must be up to two levels deep inside an Mbed TLS
+    source tree.
     """
     for d in [os.path.curdir,
               os.path.pardir,
@@ -84,7 +84,7 @@ def chdir_to_root() -> None:
         if looks_like_root(d):
             os.chdir(d)
             return
-    raise Exception('Mbed TLS or TF-PSA-Crypto source tree not found')
+    raise Exception('Mbed TLS source tree not found')
 
 def guess_project_root():
     """Guess project source code directory.
@@ -130,12 +130,6 @@ def guess_tf_psa_crypto_root(root: Optional[str] = None) -> str:
     else:
         raise Exception('TF-PSA-Crypto source tree not found')
 
-def framework_root(root: Optional[str] = None) -> str:
-    """Return the path to the framework directory for this project."""
-    if root is None:
-        root = guess_project_root()
-    return os.path.join(root, 'framework')
-
 def is_mbedtls_3_6() -> bool:
     """Whether the working tree is an Mbed TLS 3.6 one or not
 
@@ -148,23 +142,3 @@ def is_mbedtls_3_6() -> bool:
         return False
     with open(os.path.join(root, 'include', 'mbedtls', 'build_info.h'), 'r') as f:
         return re.search(r"#define MBEDTLS_VERSION_NUMBER.*0x0306", f.read()) is not None
-
-def public_include_path() -> List[str]:
-    """Return the complete header search paths for the current source tree."""
-    includes = ['include']
-    if looks_like_tf_psa_crypto_root('.'):
-        includes.append('drivers/builtin/include')
-        includes.append('drivers/everest/include')
-        includes.append('drivers/everest/include/tf-psa-crypto/private/')
-        includes.append('drivers/pqcp/include')
-    elif looks_like_mbedtls_root('.'):
-        if not is_mbedtls_3_6():
-            includes.append('tf-psa-crypto/include')
-            includes.append('tf-psa-crypto/drivers/builtin/include')
-            includes.append('tf-psa-crypto/drivers/everest/include')
-            includes.append('tf-psa-crypto/drivers/everest/include/tf-psa-crypto/private/')
-            includes.append('tf-psa-crypto/drivers/pqcp/include')
-    else:
-        raise Exception('Failed to find Mbed TLS or TF-PSA-Crypto source tree.')
-
-    return includes

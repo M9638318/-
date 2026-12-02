@@ -12,19 +12,18 @@
 #include "psa/crypto.h"
 #include "psa_crypto_cipher.h"
 #include "psa_crypto_core.h"
-
-#if !defined(MBEDTLS_VERSION_MAJOR) || MBEDTLS_VERSION_MAJOR >= 4
-#include "mbedtls/private/cipher.h"
-#else
 #include "mbedtls/cipher.h"
-#endif
 
 #include "test/drivers/cipher.h"
 
 #include "test/random.h"
 
 #if defined(MBEDTLS_TEST_LIBTESTDRIVER1)
-#include LIBTESTDRIVER1_PSA_DRIVER_INTERNAL_HEADER(psa_crypto_cipher.h)
+#if MBEDTLS_VERSION_MAJOR < 4
+#include "libtestdriver1/library/psa_crypto_cipher.h"
+#else
+#include "libtestdriver1/tf-psa-crypto/drivers/builtin/src/psa_crypto_cipher.h"
+#endif
 #endif
 
 #include <string.h>
@@ -140,12 +139,14 @@ psa_status_t mbedtls_test_transparent_cipher_encrypt_setup(
 {
     mbedtls_test_driver_cipher_hooks.hits++;
 
+    /* Wiping the entire struct here, instead of member-by-member. This is
+     * useful for the test suite, since it gives a chance of catching memory
+     * corruption errors should the core not have allocated (enough) memory for
+     * our context struct. */
+    memset(operation, 0, sizeof(*operation));
+
     if (mbedtls_test_driver_cipher_hooks.forced_status != PSA_SUCCESS) {
         return mbedtls_test_driver_cipher_hooks.forced_status;
-    }
-
-    if (!MBEDTLS_TEST_OBJECT_IS_ALL_ZERO(operation)) {
-        return PSA_ERROR_TEST_DETECTED_BAD_INITIALIZATION;
     }
 
 #if defined(MBEDTLS_TEST_LIBTESTDRIVER1) && \
@@ -172,10 +173,6 @@ psa_status_t mbedtls_test_transparent_cipher_decrypt_setup(
 
     if (mbedtls_test_driver_cipher_hooks.forced_status != PSA_SUCCESS) {
         return mbedtls_test_driver_cipher_hooks.forced_status;
-    }
-
-    if (!MBEDTLS_TEST_OBJECT_IS_ALL_ZERO(operation)) {
-        return PSA_ERROR_TEST_DETECTED_BAD_INITIALIZATION;
     }
 
 #if defined(MBEDTLS_TEST_LIBTESTDRIVER1) && \
