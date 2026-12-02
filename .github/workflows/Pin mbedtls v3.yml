@@ -1,0 +1,68 @@
+name: Pin mbedtls v3.6.3
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pin-mbedtls3
+  cancel-in-progress: false
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Guard
+        id: guard
+        shell: bash
+        run: |
+          if [ -f mobile/third_party/mbedtls/include/mbedtls/ctr_drbg.h ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Replace mbedtls with v3.6.3
+        if: steps.guard.outputs.skip == 'false'
+        shell: bash
+        run: |
+          set +e
+          D=/tmp/pin3diag
+          : > "$D"
+          git clone --depth 1 --branch v3.6.3 --recurse-submodules --shallow-submodules https://github.com/Mbed-TLS/mbedtls.git /tmp/mbedtls3 2>&1 | tail -15 >> "$D"
+          echo "clone=${PIPESTATUS[0]}" >> "$D"
+          ls /tmp/mbedtls3/include/mbedtls/ctr_drbg.h >> "$D" 2>&1
+          ls /tmp/mbedtls3/framework/CMakeLists.txt >> "$D" 2>&1
+          if [ -f /tmp/mbedtls3/include/mbedtls/ctr_drbg.h ] && [ -f /tmp/mbedtls3/framework/CMakeLists.txt ]; then
+            rm -rf mobile/third_party/mbedtls
+            cp -a /tmp/mbedtls3 mobile/third_party/mbedtls
+            rm -rf mobile/third_party/mbedtls/.git
+            echo "replaced=OK" >> "$D"
+          else
+            echo "replaced=FAIL" >> "$D"
+          fi
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git add -A
+          echo "staged=$(git diff --cached --name-only | wc -l)" >> "$D"
+          git commit -q -m "Pin mbedtls to v3.6.3 for legacy mbedtls/* API"
+          echo "commit=$?" >> "$D"
+          git push origin HEAD:main > /tmp/pushlog 2>&1
+          echo "push=$?" >> "$D"
+          paste -sd' ' /tmp/pushlog | cut -c1-250 >> "$D"
+          B=$(base64 -w0 "$D")
+          SHA=$(curl -s -H "Authorization: Bearer ${GITHUB_TOKEN}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/PIN3DIAG.txt" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('sha','') if isinstance(d,dict) else '')" 2>/dev/null)
+          DATA=$(printf '{"message":"pin3diag","content":"%s","sha":"%s"}' "$B" "$SHA")
+          curl -sf -X PUT -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/PIN3DIAG.txt" -d "$DATA"
+          echo "diag=$?"
