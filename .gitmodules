@@ -1,3 +1,0 @@
-[submodule "mobile/third_party/mbedtls"]
-	path = mobile/third_party/mbedtls
-	url = https://github.com/Mbed-TLS/mbedtls.git
