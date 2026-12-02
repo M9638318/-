@@ -48,21 +48,13 @@ jobs:
           git clone --depth 1 --quiet https://github.com/Mbed-TLS/mbedtls.git mobile/third_party/mbedtls
           echo "mbedtls=$?" >> "$D"
           rm -rf mobile/third_party/mbedtls/.git
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('.github/workflows/Build Mac.yml')
-          s = p.read_text()
-          if 'push:' not in s:
-              s = s.replace('  workflow_dispatch:', '  push:\n    branches: ["**"]\n  workflow_dispatch:', 1)
-              p.write_text(s)
-              print('patched')
-          PY
-          echo "patch=$?" >> "$D"
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git checkout HEAD -- .github/workflows/ 2>/dev/null
           git add -A
           echo "staged=$(git diff --cached --name-only | wc -l)" >> "$D"
+          echo "workflow_changes=$(git diff --cached --name-only -- .github/workflows | wc -l)" >> "$D"
           git commit -q -m "Import Osmium LAN Edition phase1 full source"
           echo "commit=$?" >> "$D"
           git push origin HEAD:main > /tmp/pushlog 2>&1
