@@ -227,8 +227,9 @@ class _ConnectTabState extends ConsumerState<ConnectTab> {
           TextButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: details));
-              if (!dialogContext.mounted || !context.mounted) return;
+              if (!dialogContext.mounted) return;
               Navigator.of(dialogContext).pop();
+              if (!mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('诊断信息已复制；内容不包含配对密钥')),
               );
