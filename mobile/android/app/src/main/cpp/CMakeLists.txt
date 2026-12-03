@@ -45,15 +45,8 @@ target_include_directories(osmium_mobile_engine PRIVATE
     "${OSMIUM_MBEDTLS_DIR}/include"
 )
 
-# AAudio entry points are compiled against API 26 NDK headers so that
-# decltype(&AAudio_xxx) type queries pass the availability check. The library
-# itself is loaded with dlopen/dlsym at runtime and guarded by IsAvailable(),
-# so API 24/25 devices still load the engine and simply have no audio path.
-# minSdk stays 24 (see verify-lan-phase4.py). Defining this at target scope
-# keeps libc++/fortify headers consistent across all engine translation units.
 target_compile_definitions(osmium_mobile_engine PRIVATE
     OSMIUM_MOBILE_ANDROID=1
-    __ANDROID_API__=26
 )
 
 target_link_libraries(osmium_mobile_engine PRIVATE
