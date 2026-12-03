@@ -1,4 +1,4 @@
-using System.Net.NetworkInformation;
+﻿using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -247,7 +247,7 @@ public sealed class EngineService : IDisposable
 
     private void OnLanNetworkAddressChanged(object? sender, EventArgs e)
     {
-        if (!OsmiumEditionMode.IsLanOnly || Volatile.Read(ref _disposed) != 0 || LanPairing.IsRunning) return;
+        if (!OsmiumEditionMode.IsLanOnly || Volatile.Read(ref _disposed) != 0) return;
         _ = EnsureLanPairingBrokerAsync();
     }
 
@@ -260,9 +260,17 @@ public sealed class EngineService : IDisposable
             await _lanBrokerRetryGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (Volatile.Read(ref _disposed) != 0 || LanPairing.IsRunning) return;
-                await LanPairing.StartAsync().ConfigureAwait(false);
-                Logging.Info("LAN secure pairing broker started after network interface change.");
+                if (Volatile.Read(ref _disposed) != 0) return;
+                if (LanPairing.IsRunning)
+                {
+                    if (LanPairing.RefreshListeners())
+                        Logging.Info("LAN secure pairing listeners refreshed after network interface change.");
+                }
+                else
+                {
+                    await LanPairing.StartAsync().ConfigureAwait(false);
+                    Logging.Info("LAN secure pairing broker started after network interface change.");
+                }
             }
             finally { _lanBrokerRetryGate.Release(); }
         }

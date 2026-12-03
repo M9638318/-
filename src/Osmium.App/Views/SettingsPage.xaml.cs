@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.ComponentModel;
+using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -80,7 +83,8 @@ public sealed partial class SettingsPage : Page
             await bitmap.SetSourceAsync(stream);
             LanPairingQrImage.Source = bitmap;
             LanPairingQrImage.Visibility = Visibility.Visible;
-            LanPairingInviteStatus.Text = "二维码已生成，有效期 3 分钟。扫描后请在电脑上点击“允许配对”。";
+            var addresses = App.Engine.LanPairing.GetListeningAddresses();
+            LanPairingInviteStatus.Text = $"二维码已生成，有效期 3 分钟。内含 {addresses.Count} 个局域网监听地址。扫描后请在电脑上点击“允许配对”。";
         }
         catch (Exception ex)
         {
@@ -89,6 +93,39 @@ public sealed partial class SettingsPage : Page
         finally
         {
             CreateLanPairingInviteButton.IsEnabled = true;
+        }
+    }
+
+    private void ConfigureLanFirewall_Click(object sender, RoutedEventArgs e)
+    {
+        if (!OsmiumEditionMode.IsLanOnly) return;
+        string script = Path.Combine(AppContext.BaseDirectory, "scripts", "Enable-Osmium-LAN-Firewall.ps1");
+        if (!File.Exists(script))
+        {
+            LanPairingNetworkStatus.Text = "未找到防火墙配置脚本。请在源码 scripts 目录中以管理员身份运行 Enable-Osmium-LAN-Firewall.ps1。";
+            return;
+        }
+
+        try
+        {
+            var start = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\"",
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Normal
+            };
+            Process.Start(start);
+            LanPairingNetworkStatus.Text = "已请求管理员权限。请在弹出的 PowerShell 窗口确认规则创建结果；仅允许 Private 网络配置文件和 LocalSubnet。";
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            LanPairingNetworkStatus.Text = "你取消了管理员授权；Windows 防火墙规则未更改。";
+        }
+        catch (Exception ex)
+        {
+            LanPairingNetworkStatus.Text = "无法启动防火墙配置：" + ex.Message;
         }
     }
 
@@ -141,6 +178,13 @@ public sealed partial class SettingsPage : Page
         ApplyTabSelectionImmediate(_currentTabIndex);
         ApplyHostSecurityLockState();
         ReloadLanPairedDevices();
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            var listening = App.Engine.LanPairing.GetListeningAddresses();
+            LanPairingNetworkStatus.Text = App.Engine.LanPairing.IsRunning && listening.Count > 0
+                ? $"配对服务正在监听 TCP 47992。二维码会包含全部监听地址：{string.Join("、", listening)}。若手机连接超时，请先允许 Windows 专用网络防火墙规则。"
+                : "配对服务未监听 TCP 47992。请检查电脑是否连接 Wi-Fi/以太网、是否有私有 IPv4 地址，以及端口是否被其他程序占用。";
+        }
         if (App.IsPendingLanguageRestart)
         {
             LangRestartBar.Severity = InfoBarSeverity.Informational;

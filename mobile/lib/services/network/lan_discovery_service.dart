@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'lan_peer.dart';
 
 /// LAN discovery only. Announcements are unauthenticated and must never be
@@ -18,6 +20,7 @@ class LanDiscoveryService {
   static const int discoveryPort = 47991;
   static const int protocolVersion = 1;
   static const String protocolName = 'osmium-lan';
+  static const MethodChannel _native = MethodChannel('com.osmium.mobile/native');
   static const Duration _broadcastInterval = Duration(seconds: 2);
   static const Duration _peerTtl = Duration(seconds: 10);
 
@@ -33,6 +36,7 @@ class LanDiscoveryService {
   StreamSubscription<RawSocketEvent>? _socketSubscription;
   Timer? _broadcastTimer;
   bool _disposed = false;
+  List<InternetAddress> _broadcastTargets = <InternetAddress>[InternetAddress('255.255.255.255')];
 
   Stream<List<LanPeer>> get peersStream => _peersController.stream;
   List<LanPeer> get peers => List<LanPeer>.unmodifiable(_sortedPeers());
@@ -55,13 +59,14 @@ class LanDiscoveryService {
     );
     socket.broadcastEnabled = true;
     _socket = socket;
+    await _refreshBroadcastTargets();
     _socketSubscription = socket.listen(
       _onSocketEvent,
       onError: (Object error, StackTrace stackTrace) {},
     );
     await _broadcastOnce();
     _broadcastTimer = Timer.periodic(_broadcastInterval, (_) {
-      unawaited(_broadcastOnce());
+      unawaited(_refreshBroadcastTargets().then((_) => _broadcastOnce()));
       _removeExpiredPeers();
     });
   }
@@ -85,15 +90,29 @@ class LanDiscoveryService {
     final bytes = utf8.encode(jsonEncode(payload));
     if (bytes.length > 1200) return;
 
-    try {
-      socket.send(
-        bytes,
-        InternetAddress('255.255.255.255'),
-        discoveryPort,
-      );
-    } on SocketException {
-      // Network changes are transient; the next timer tick retries.
+    for (final target in _broadcastTargets) {
+      try {
+        socket.send(bytes, target, discoveryPort);
+      } on SocketException {
+        // Interface changes and unavailable broadcast routes are transient.
+        // Other interfaces are still attempted in the same broadcast cycle.
+      }
     }
+  }
+
+  Future<void> _refreshBroadcastTargets() async {
+    final targets = <String>{'255.255.255.255'};
+    try {
+      final nativeTargets = await _native.invokeListMethod<String>('getLanBroadcastAddresses');
+      for (final value in nativeTargets ?? const <String>[]) {
+        if (_isPrivateOrLinkLocalIpv4(value)) targets.add(value);
+      }
+    } on PlatformException {
+      // The global broadcast remains a fallback on older or restricted devices.
+    } on MissingPluginException {
+      // The global broadcast remains a fallback if the native bridge is absent.
+    }
+    _broadcastTargets = targets.map((value) => InternetAddress(value)).toList(growable: false);
   }
 
   void _onSocketEvent(RawSocketEvent event) {

@@ -43,6 +43,16 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Content Include="..\..\scripts\Enable-Osmium-LAN-Firewall.ps1">
+            <Link>scripts\Enable-Osmium-LAN-Firewall.ps1</Link>
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </Content>
+        <Content Include="..\..\scripts\Test-Osmium-LAN.ps1">
+            <Link>scripts\Test-Osmium-LAN.ps1</Link>
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        </Content>
         <Content Include="..\..\assets\osmium.ico">
             <Link>Assets\osmium.ico</Link>
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$ProcessName = "Osmium"
 )
@@ -20,6 +20,15 @@ if (-not $process) {
 }
 
 $program = $process.Path
+
+$profiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue)
+$publicProfiles = @($profiles | Where-Object { $_.NetworkCategory -eq "Public" })
+if ($publicProfiles.Count -gt 0) {
+    Write-Warning "检测到 Public 网络配置文件：$($publicProfiles.InterfaceAlias -join ', ')。"
+    Write-Warning "为避免在不可信网络开放端口，本脚本不会给 Public 配置文件放行。"
+    Write-Warning "请仅在可信家庭/办公网络中，将 Windows 网络配置改为 Private，然后重新运行脚本。"
+}
+
 $tcpRule = "Osmium-LAN-TCP-47992"
 $udpRule = "Osmium-LAN-UDP-LocalSubnet"
 Get-NetFirewallRule -Name $tcpRule,$udpRule -ErrorAction SilentlyContinue |
@@ -40,3 +49,5 @@ Write-Host "  程序：$program"
 Write-Host "  TCP：47992（配对/加密控制）"
 Write-Host "  UDP：本机程序动态端口（发现/媒体直连）"
 Write-Host "范围仅限 Private 配置文件和 LocalSubnet。"
+Write-Host "请确认当前 Wi-Fi/以太网网络配置文件为 Private；Public 网络不会被放行。"
+Get-NetFirewallRule -Name $tcpRule,$udpRule | Select-Object DisplayName,Enabled,Profile,Action | Format-Table -AutoSize

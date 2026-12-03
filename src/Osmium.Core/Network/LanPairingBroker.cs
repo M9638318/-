@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -44,6 +44,7 @@ public sealed class LanPairingBroker : IAsyncDisposable
     private readonly Action<string>? _log;
     private readonly ConcurrentDictionary<string, Task> _clients = new(StringComparer.Ordinal);
     private readonly List<TcpListener> _listeners = new();
+    private readonly object _listenerSync = new();
     private readonly SemaphoreSlim _handshakeGate = new(4, 4);
     private CancellationTokenSource? _cts;
     private byte[]? _pendingSecret;
@@ -68,47 +69,82 @@ public sealed class LanPairingBroker : IAsyncDisposable
 
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        if (Interlocked.Exchange(ref _started, 1) != 0) return Task.CompletedTask;
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        try
+        lock (_listenerSync)
         {
-            // Bind only to private/link-local IPv4 interfaces. Binding to Any would
-            // also expose the pairing socket on public-address adapters.
-            foreach (IPAddress address in GetLanAddresses())
+            if (Interlocked.Exchange(ref _started, 1) != 0) return Task.CompletedTask;
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            try
             {
-                try
-                {
-                    var listener = new TcpListener(address, PairingPort);
-                    listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                    listener.Start(16);
-                    _listeners.Add(listener);
-                    _ = AcceptLoopAsync(listener, _cts.Token);
-                }
-                catch (SocketException ex)
-                {
-                    _log?.Invoke($"LAN pairing bind skipped on {address}: {ex.SocketErrorCode}");
-                }
+                BindLanListeners(_cts.Token);
+                _log?.Invoke($"LAN secure pairing broker listening on {_listeners.Count} private IPv4 interface(s), TCP {PairingPort}");
+                return Task.CompletedTask;
             }
-            if (_listeners.Count == 0)
-                throw new InvalidOperationException("没有可监听的局域网 IPv4 地址，LAN 配对服务无法启动");
-            _log?.Invoke($"LAN secure pairing broker listening on {_listeners.Count} private IPv4 interface(s), TCP {PairingPort}");
-            return Task.CompletedTask;
+            catch
+            {
+                Interlocked.Exchange(ref _started, 0);
+                foreach (var listener in _listeners) listener.Stop();
+                _listeners.Clear();
+                _cts.Dispose();
+                _cts = null;
+                throw;
+            }
         }
-        catch
+    }
+
+    /// <summary>Rebinds the broker after DHCP/Wi-Fi roaming changes the local IPv4 interfaces.</summary>
+    public bool RefreshListeners()
+    {
+        if (!IsRunning || _cts == null || _cts.IsCancellationRequested) return false;
+        lock (_listenerSync)
         {
-            Interlocked.Exchange(ref _started, 0);
+            if (!IsRunning || _cts == null || _cts.IsCancellationRequested) return false;
             foreach (var listener in _listeners) listener.Stop();
             _listeners.Clear();
-            _cts.Dispose();
-            _cts = null;
-            throw;
+            ClearPendingSecret();
+            try
+            {
+                BindLanListeners(_cts.Token);
+                _log?.Invoke($"LAN pairing listeners refreshed: {string.Join(", ", _listeners.Select(x => ((IPEndPoint)x.LocalEndpoint).Address))}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"LAN pairing listener refresh failed: {ex.Message}");
+                return false;
+            }
         }
+    }
+
+    private void BindLanListeners(CancellationToken ct)
+    {
+        // Bind every physical/private IPv4 address. The QR invitation carries
+        // every successfully bound address and Android tries each one.
+        foreach (IPAddress address in GetLanAddresses())
+        {
+            try
+            {
+                var listener = new TcpListener(address, PairingPort);
+                listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                listener.Start(16);
+                _listeners.Add(listener);
+                _ = AcceptLoopAsync(listener, ct);
+            }
+            catch (SocketException ex)
+            {
+                _log?.Invoke($"LAN pairing bind skipped on {address}: {ex.SocketErrorCode}");
+            }
+        }
+        if (_listeners.Count == 0)
+            throw new InvalidOperationException("没有可监听的局域网 IPv4 地址，LAN 配对服务无法启动；请检查 Wi-Fi/以太网地址和 TCP 47992 端口占用");
     }
 
     public string CreatePairingInvite()
     {
         if (!IsRunning) throw new InvalidOperationException("局域网配对服务尚未启动");
-        IPAddress address = GetPreferredLanAddress() ?? throw new InvalidOperationException("找不到可用的局域网 IPv4 地址");
+        string[] addresses = GetListeningAddresses().ToArray();
+        if (addresses.Length == 0)
+            throw new InvalidOperationException("没有正在监听的局域网 IPv4 地址；请检查网络连接和 TCP 47992 端口");
+        IPAddress address = IPAddress.Parse(addresses[0]);
         byte[] secret = RandomNumberGenerator.GetBytes(32);
         lock (this)
         {
@@ -119,10 +155,23 @@ public sealed class LanPairingBroker : IAsyncDisposable
         }
         string secretText = Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         return new LanPairingInvite(1, _deviceId, _deviceName, address.ToString(), PairingPort,
-            secretText, _pendingExpiry).Encode();
+            secretText, _pendingExpiry, addresses).Encode();
     }
 
     public IReadOnlyList<string> GetPairedDeviceIds() => _keyStore.GetIds();
+
+    public IReadOnlyList<string> GetListeningAddresses()
+    {
+        lock (_listenerSync)
+        {
+            return _listeners
+                .Select(listener => listener.LocalEndpoint as IPEndPoint)
+                .Where(endpoint => endpoint != null)
+                .Select(endpoint => endpoint!.Address.ToString())
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        }
+    }
 
     public void RemovePairedDevice(string deviceId) => _keyStore.Remove(NormalizeId(deviceId));
 
@@ -286,20 +335,17 @@ public sealed class LanPairingBroker : IAsyncDisposable
             .Select(x => x.Address).Distinct().ToArray();
     }
 
-    private IPAddress? GetPreferredLanAddress() => _listeners
-        .Select(listener => listener.LocalEndpoint as IPEndPoint)
-        .Where(endpoint => endpoint != null)
-        .Select(endpoint => endpoint!.Address)
-        .FirstOrDefault();
-
     private static string NormalizeId(string value) => new((value ?? "").Where(char.IsAsciiLetterOrDigit).Take(64).ToArray());
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _started, 0) == 0) return;
         _cts?.Cancel();
-        foreach (var listener in _listeners) listener.Stop();
-        _listeners.Clear();
+        lock (_listenerSync)
+        {
+            foreach (var listener in _listeners) listener.Stop();
+            _listeners.Clear();
+        }
         ClearPendingSecret();
         try { await Task.WhenAll(_clients.Values).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
         catch { }

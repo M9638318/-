@@ -26,6 +26,8 @@ import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
@@ -107,6 +109,34 @@ class MainActivity : FlutterActivity() {
                     @Suppress("DEPRECATION")
                     val info = packageManager.getPackageInfo(packageName, 0)
                     result.success(PackageInfoCompat.getLongVersionCode(info))
+                }
+                "getLanBroadcastAddresses" -> {
+                    try {
+                        val broadcasts = linkedSetOf<String>()
+                        val interfaces = NetworkInterface.getNetworkInterfaces()
+                        while (interfaces != null && interfaces.hasMoreElements()) {
+                            val networkInterface = interfaces.nextElement()
+                            if (!networkInterface.isUp || networkInterface.isLoopback || networkInterface.isPointToPoint) continue
+                            val label = (networkInterface.name + " " + networkInterface.displayName).lowercase()
+                            if (listOf("tun", "tap", "vpn", "tailscale", "wireguard", "zerotier", "easytier").any { label.contains(it) }) continue
+                            for (entry in networkInterface.interfaceAddresses) {
+                                val local = entry.address
+                                val broadcast = entry.broadcast
+                                if (local !is Inet4Address || broadcast !is Inet4Address) continue
+                                val b = local.address.map { it.toInt() and 0xff }
+                                val isLan = b.size == 4 && (b[0] == 10 ||
+                                    (b[0] == 172 && b[1] in 16..31) ||
+                                    (b[0] == 192 && b[1] == 168) ||
+                                    (b[0] == 169 && b[1] == 254))
+                                if (isLan && broadcast.hostAddress != "0.0.0.0") {
+                                    broadcasts.add(broadcast.hostAddress ?: continue)
+                                }
+                            }
+                        }
+                        result.success(broadcasts.toList())
+                    } catch (error: Exception) {
+                        result.error("LAN_BROADCAST_ENUM_FAILED", error.message, null)
+                    }
                 }
                 "getInitialDeepLink" -> {
                     val link = initialDeepLink

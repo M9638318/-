@@ -1,4 +1,4 @@
-# Osmium LAN Edition · Phase 4
+﻿# Osmium LAN Edition · Phase 4
 
 本源码包是在 Phase 3B 基础上继续开发的 Windows + Android 纯局域网版本。Mac 工程与 Mac 构建工作流保持原样。
 
@@ -32,6 +32,15 @@ Windows 使用仓库中的 `Build and Package.yml`（Windows runner）执行 .NE
 - `docs/PHASE4-LAN-PROTOCOL-CN.md`：本地配对、密钥协商、控制通道、媒体通道和安全边界。
 - `docs/PHASE4-STATUS-AND-TESTS-CN.md`：当前完成情况、已执行检查、未验证项目和真机验收步骤。
 - `scripts/Enable-Osmium-LAN-Firewall.ps1`：Windows 局域网防火墙规则辅助脚本。
+
+## Phase 4.1 连接修复
+
+如遇到 Windows 与 Android 无法发现或扫码配对失败，使用 Phase 4.1 Connectivity Repair 版本。该版二维码携带全部已监听 IPv4 地址、Android 发送每网卡定向广播、Windows 网络变化后刷新配对监听，并在 Windows 设置页提供防火墙授权入口。
+
+- `README-PHASE4.1-CONNECTIVITY-FIX-CN.md`：本次连接修复说明。
+- `docs/LAN-CONNECTIVITY-TROUBLESHOOTING-CN.md`：Windows/Android 连接排查步骤。
+- `scripts/Test-Osmium-LAN.ps1`：Windows 端口、防火墙和网络配置诊断。
+- `scripts/verify-lan-connectivity-fix.py`：连接修复静态回归检查。
 
 ## 当前状态
 

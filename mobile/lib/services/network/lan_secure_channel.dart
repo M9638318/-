@@ -14,6 +14,7 @@ class LanPairingInvite {
     required this.hostDeviceId,
     required this.hostName,
     required this.address,
+    required this.addresses,
     required this.port,
     required this.secret,
     required this.expiresAtUnixMs,
@@ -22,6 +23,7 @@ class LanPairingInvite {
   final String hostDeviceId;
   final String hostName;
   final String address;
+  final List<String> addresses;
   final int port;
   final Uint8List secret;
   final int expiresAtUnixMs;
@@ -43,7 +45,16 @@ class LanPairingInvite {
     final hostName = map['hostName']?.toString() ?? 'Osmium PC';
     final secretText = map['secretBase64Url']?.toString() ?? '';
     final secret = Uint8List.fromList(base64Url.decode(base64Url.normalize(secretText)));
-    if (!_isPrivateIpv4(address) || port < 1024 || port > 65535 ||
+    final rawAddresses = map['addresses'];
+    final candidates = <String>{};
+    if (rawAddresses is List) {
+      for (final value in rawAddresses) {
+        final candidate = value?.toString() ?? '';
+        if (_isPrivateIpv4(candidate)) candidates.add(candidate);
+      }
+    }
+    if (_isPrivateIpv4(address)) candidates.add(address);
+    if (candidates.isEmpty || port < 1024 || port > 65535 ||
         expires < DateTime.now().millisecondsSinceEpoch ||
         expires > DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ||
         hostId.length < 6 || secret.length != 32) {
@@ -52,7 +63,8 @@ class LanPairingInvite {
     return LanPairingInvite(
       hostDeviceId: hostId,
       hostName: hostName,
-      address: address,
+      address: candidates.first,
+      addresses: candidates.toList(growable: false),
       port: port,
       secret: secret,
       expiresAtUnixMs: expires,
@@ -211,16 +223,32 @@ class LanPairingClient {
   }) async {
     final invite = LanPairingInvite.decode(invitation);
     final existing = await storage.loadLanPairingKey(invite.hostDeviceId);
+    Object? lastError;
     try {
-      return await _connect(
-        address: invite.address,
-        port: invite.port,
-        hostId: invite.hostDeviceId,
-        hostName: invite.hostName,
-        clientId: clientDeviceId,
-        clientName: clientDeviceName,
-        existingPairKey: existing,
-        pairingSecret: existing == null ? invite.secret : null,
+      // A Windows PC may have Wi-Fi, Ethernet, Hyper-V and VPN adapters at the
+      // same time. The invitation carries every address on which the broker is
+      // actually listening; try them in order instead of trusting one NIC.
+      for (final address in invite.addresses) {
+        try {
+          return await _connect(
+            address: address,
+            port: invite.port,
+            hostId: invite.hostDeviceId,
+            hostName: invite.hostName,
+            clientId: clientDeviceId,
+            clientName: clientDeviceName,
+            existingPairKey: existing,
+            pairingSecret: existing == null ? invite.secret : null,
+          );
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      final detail = lastError?.toString() ?? '未知连接错误';
+      throw SocketException(
+        '无法连接 Windows 局域网配对服务。已尝试地址：${invite.addresses.join(', ')}。'
+        '请确认 Windows Osmium 正在运行、网络设为“专用”、TCP 47992 入站规则已启用，'
+        '并且手机与电脑连接到同一 Wi-Fi/子网且路由器未启用 AP/客户端隔离。原始错误：$detail',
       );
     } finally {
       invite.secret.fillRange(0, invite.secret.length, 0);
@@ -313,7 +341,7 @@ class LanPairingClient {
         ),
       );
       final sharedBytes = await shared.extractBytes();
-      final seed = isPairing ? pairingSecret! : existingPairKey;
+      final seed = isPairing ? pairingSecret! : Uint8List.fromList(existingPairKey);
       final salt = Uint8List.fromList([...seed, ...clientNonce, ...serverNonce]);
       final ids = '$normalizedClientId|$normalizedHostId';
       final authInfo = utf8.encode('${isPairing ? 'osmium-lan-pair-auth-v1|' : 'osmium-lan-session-auth-v1|'}$ids');

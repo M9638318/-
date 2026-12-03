@@ -1,14 +1,15 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Osmium.Core.Network;
 
 /// <summary>Versioned one-time pairing invitation. The 256-bit secret is never sent on the wire.</summary>
 public sealed record LanPairingInvite(int Version, string HostDeviceId, string HostName, string Address, int Port,
-    string SecretBase64Url, long ExpiresAtUnixMs)
+    string SecretBase64Url, long ExpiresAtUnixMs, [property: JsonPropertyName("addresses")] string[]? Addresses = null)
 {
     public string Encode()
     {
