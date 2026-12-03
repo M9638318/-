@@ -31,12 +31,7 @@ jobs:
           echo "ANALYZE_EXIT=$?" >> /tmp/diag.txt
           echo "=== analyze output ==="
           cat /tmp/diag.txt
-
-      - name: Publish diagnostic as issue
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "DIAG Android analyzer output" \
-            --body-file /tmp/diag.txt
+          echo "=== emitting annotations ==="
+          grep -E "error|warning|info|issues found|Analyzing|ANALYZE_EXIT" /tmp/diag.txt | while IFS= read -r line; do
+            echo "::error::$line"
+          done
