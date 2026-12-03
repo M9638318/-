@@ -1,0 +1,70 @@
+name: Diag Android Compile
+
+on:
+  push:
+    paths:
+      - '.github/workflows/Diag Android Compile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.47.9"
+  JAVA_VERSION: "17"
+  ANDROID_COMPILE_SDK: "36"
+  ANDROID_BUILD_TOOLS: "36.0.0"
+  ANDROID_NDK_VERSION: "28.2.13676358"
+  ANDROID_CMAKE_VERSION: "3.22.1"
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Android SDK, NDK, and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="${SDK_ROOT}" --install \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${ANDROID_CMAKE_VERSION}"
+
+      - name: Fetch Dart dependencies
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: Compile arm64 and emit error annotations
+        working-directory: mobile
+        shell: bash
+        run: |
+          set +e
+          flutter build apk --release --target-platform=android-arm64 > /tmp/build.log 2>&1
+          echo "BUILD_EXIT=$?"
+          echo "===== TAIL 120 ====="
+          tail -120 /tmp/build.log
+          echo "===== ERROR ANNOTATIONS ====="
+          grep -nE "error:|error |FAILED|unavailable|Execution failed|What went wrong|CMake Error|ninja: build stopped|undefined reference" /tmp/build.log | head -50 | while IFS= read -r line; do
+            line="${line:0:380}"
+            echo "::error::$line"
+          done
+          exit 0
