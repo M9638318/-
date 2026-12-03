@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   diag:
@@ -21,6 +20,10 @@ jobs:
           flutter-version: '3.47.9'
           channel: stable
           cache: true
+
+      - name: Fetch dependencies
+        shell: bash
+        run: cd mobile && flutter pub get
 
       - name: Run analyze
         shell: bash
