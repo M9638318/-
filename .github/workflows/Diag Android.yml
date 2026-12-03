@@ -25,26 +25,17 @@ jobs:
         shell: bash
         run: |
           set +e
-          {
-            echo "=== ANALYZE ==="
-            (cd mobile && flutter analyze --no-pub)
-            echo "ANALYZE_EXIT=$?"
-          } > /tmp/diag.txt 2>&1
-          echo "done"
+          (cd mobile && flutter analyze --no-pub) > /tmp/diag.txt 2>&1
+          echo "ANALYZE_EXIT=$?" >> /tmp/diag.txt
+          echo "=== analyze output ==="
+          cat /tmp/diag.txt
 
-      - name: Write diagnostics to repo
+      - name: Publish diagnostic
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -e
-          B64=$(base64 -w0 /tmp/diag.txt)
-          CONTENT=$(python3 -c "import json,sys; print(json.dumps(sys.argv[1]))" "$B64")
-          curl -sS -X PUT \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "{\"message\":\"diag2 android analyze\",\"content\":$CONTENT}" \
-            "https://api.github.com/repos/M9638318/-/contents/DIAG_ANALYZE2.txt?ref=main" \
-            > /tmp/resp.txt
-          head -c 300 /tmp/resp.txt
+          gh api repos/M9638318/-/contents/DIAG_ANALYZE3.txt \
+            --method PUT \
+            --field message="diag3" \
+            --field content="$(base64 -w0 /tmp/diag.txt)"
