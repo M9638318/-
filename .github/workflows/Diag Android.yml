@@ -21,16 +21,11 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Run analyze and pub get
+      - name: Run analyze
         shell: bash
         run: |
           set +e
           {
-            echo "=== FLUTTER VERSION ==="
-            flutter --version
-            echo "=== PUB GET ==="
-            (cd mobile && flutter pub get)
-            echo "PUB_GET_EXIT=$?"
             echo "=== ANALYZE ==="
             (cd mobile && flutter analyze --no-pub)
             echo "ANALYZE_EXIT=$?"
@@ -49,7 +44,7 @@ jobs:
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
-            -d "{\"message\":\"diag android analyze\",\"content\":$CONTENT}" \
-            "https://api.github.com/repos/M9638318/-/contents/DIAG_ANALYZE.txt?ref=main" \
+            -d "{\"message\":\"diag2 android analyze\",\"content\":$CONTENT}" \
+            "https://api.github.com/repos/M9638318/-/contents/DIAG_ANALYZE2.txt?ref=main" \
             > /tmp/resp.txt
           head -c 300 /tmp/resp.txt
