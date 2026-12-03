@@ -1,0 +1,87 @@
+name: Publish Phase4 Release
+
+on:
+  push:
+    paths:
+      - '.github/workflows/Publish Phase4 Release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Source artifacts come from the fully verified clean-state run (commit 64bf28c).
+      - name: Download Android artifact (Build Mobile run 47076286485)
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47076286485
+          name: Osmium-Mobile-ABI-Split-v1.2.0-64bf28c
+          path: stage/android
+
+      - name: Download Windows release artifacts (Build and Package run 47076286613)
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47076286613
+          pattern: Osmium-*v1.2.0-64bf28c
+          path: stage/windows
+          merge-multiple: false
+
+      - name: Stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          echo "===== staged tree ====="
+          find stage -type f -printf '%p  %s bytes\n' | sort
+          cp stage/android/*.apk release/
+          cp stage/windows/Osmium-Installer-v1.2.0-64bf28c/*.exe release/
+          cp stage/windows/Osmium-Portable-v1.2.0-64bf28c/*.zip release/
+          cp stage/windows/Osmium-Lightweight-v1.2.0-64bf28c/*.zip release/
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          echo "===== release assets ====="
+          ls -lh release
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.2.0
+          name: Osmium LAN Edition v1.2.0 (Phase4 - LAN-only)
+          draft: false
+          prerelease: false
+          body: |
+            ## Osmium LAN Edition v1.2.0 - Phase4 (pure LAN build)
+
+            Phase4 LAN-only build contains **Android** and **Windows** targets only; macOS is not included.
+            Built from commit `64bf28c` (source identical to the verified build; only temporary diagnostic workflows were removed).
+
+            ### Android (v1.2.0+8, min Android 7.0 / API 24)
+            Three split ABI APKs - install the one matching your device CPU:
+            - `Osmium-Mobile-armeabi-v7a-v1.2.0-64bf28c.apk` - 32-bit ARM
+            - `Osmium-Mobile-arm64-v8a-v1.2.0-64bf28c.apk` - 64-bit ARM (most phones)
+            - `Osmium-Mobile-x86_64-v1.2.0-64bf28c.apk` - x86_64 (emulators / some tablets)
+
+            Note: signed with the debug key (test build). The native engine loads AAudio via dlsym so it stays compatible with Android 7.
+
+            ### Windows (v1.2.0, x64)
+            - Installer (Inno Setup): `Osmium_Setup_v1.2.0-64bf28c.exe`
+            - Portable (bundled runtime): `Osmium-Portable-v1.2.0-64bf28c.zip`
+            - Lightweight (needs .NET 8 Desktop Runtime + Windows App Runtime preinstalled): `Osmium-Lightweight-v1.2.0-64bf28c.zip`
+
+            ### Checksums
+            `SHA256SUMS.txt` contains SHA-256 hashes for all release assets.
+
+            Source: https://github.com/M9638318/-
+          files: |
+            release/*.apk
+            release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt
