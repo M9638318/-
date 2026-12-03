@@ -24,18 +24,19 @@ jobs:
 
       - name: Run analyze
         shell: bash
+        continue-on-error: true
         run: |
+          set +e
           (cd mobile && flutter analyze --no-pub) > /tmp/diag.txt 2>&1
           echo "ANALYZE_EXIT=$?" >> /tmp/diag.txt
           echo "=== analyze output ==="
           cat /tmp/diag.txt
-          exit 0
 
       - name: Publish diagnostic as issue
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh issue create --repo M9638318/- \
+          gh issue create --repo "$GITHUB_REPOSITORY" \
             --title "DIAG Android analyzer output" \
             --body-file /tmp/diag.txt
