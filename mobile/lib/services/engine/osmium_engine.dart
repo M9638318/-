@@ -190,6 +190,31 @@ class OsmiumEngine {
     }
   }
 
+  /// Creates a UDP transport using local network interfaces only.
+  /// This method deliberately skips all STUN/DNS/network discovery outside the LAN.
+  TransportCreationResult? createLanTransport() {
+    final b = _bindings;
+    if (b == null) return null;
+
+    final outTransport = calloc<Pointer<Void>>();
+    final jsonBuf = calloc<Uint8>(16384);
+    try {
+      final ok = b.createLanTransport(
+        outTransport,
+        jsonBuf.cast<Utf8>(),
+        16384,
+      );
+      if (ok == 0 || outTransport.value == nullptr) return null;
+      return TransportCreationResult(
+        handle: outTransport.value,
+        candidatesJson: jsonBuf.cast<Utf8>().toDartString(),
+      );
+    } finally {
+      calloc.free(outTransport);
+      calloc.free(jsonBuf);
+    }
+  }
+
   P2PConnectResult connectPeerP2P({
     required Pointer<Void> transport,
     required Uint8List sessionToken16,
@@ -286,30 +311,31 @@ class OsmiumEngine {
     return null;
   }
 
-  void configureTransportCrypto({
+  bool configureTransportCrypto({
     required Pointer<Void> transport,
     required Uint8List aesKey32,
     required bool enabled,
   }) {
     final b = _bindings;
-    if (b == null || transport == nullptr) return;
+    if (b == null || transport == nullptr || aesKey32.length < 32) return false;
     final keyPtr = calloc<Uint8>(32);
     try {
       keyPtr.asTypedList(32).setAll(0, aesKey32.take(32));
-      b.setTransportKey(transport, keyPtr);
-      b.setTransportEncryption(transport, enabled ? 1 : 0);
+      final keyOk = b.setTransportKey(transport, keyPtr) != 0;
+      final encryptionOk = b.setTransportEncryption(transport, enabled ? 1 : 0) != 0;
+      return keyOk && encryptionOk;
     } finally {
       calloc.free(keyPtr);
     }
   }
 
-  void setTransportKcpEnabled({
+  bool setTransportKcpEnabled({
     required Pointer<Void> transport,
     required bool enabled,
   }) {
     final b = _bindings;
-    if (b == null || transport == nullptr) return;
-    b.setTransportKcpEnabled(transport, enabled ? 1 : 0);
+    if (b == null || transport == nullptr) return false;
+    return b.setTransportKcpEnabled(transport, enabled ? 1 : 0) != 0;
   }
 
   /// Returns the native status (1 = accepted, 0 = timed out, -1 = rejected by

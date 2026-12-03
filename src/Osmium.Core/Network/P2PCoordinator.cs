@@ -724,6 +724,11 @@ public sealed partial class P2PCoordinator : IDisposable
         bool captchaRetried = false,
         bool authRetried = false)
     {
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            return (false, "LAN Edition: remote sessions are not yet connected to the local pairing broker.");
+        }
+
         if (IsHostStreaming)
         {
             return (false,

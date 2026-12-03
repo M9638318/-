@@ -23,6 +23,7 @@ import '../engine/platform_bridge.dart';
 import '../signaling/signaling_client.dart';
 import 'aux_channel.dart';
 import 'community_relay_connection.dart';
+import '../network/lan_secure_channel.dart';
 
 enum SessionPhase {
   idle,
@@ -43,6 +44,9 @@ class SessionConnectRequest {
     this.accessCode = '',
     this.sameAccount = false,
     this.viewOnly = false,
+    this.targetAddress,
+    this.clientDeviceId,
+    this.clientDeviceName,
   });
 
   final String targetDeviceId;
@@ -50,6 +54,9 @@ class SessionConnectRequest {
   final String accessCode;
   final bool sameAccount;
   final bool viewOnly;
+  final String? targetAddress;
+  final String? clientDeviceId;
+  final String? clientDeviceName;
 }
 
 /// Runs one FFI call that owns a native transport. Production defers it to a
@@ -178,6 +185,7 @@ class RemoteSessionController extends ChangeNotifier {
     this.solveCaptcha,
     this.refreshAuthToken,
     this.onDesktopWallpaperReceived,
+    this.lanPairingClient,
     OsmiumEngine Function()? isolateEngineFactory,
     TransportOpRunner? transportOpRunner,
     EngineOpRunner? engineOpRunner,
@@ -195,6 +203,7 @@ class RemoteSessionController extends ChangeNotifier {
   final Future<String?> Function()? refreshAuthToken;
   final void Function(String deviceId, Uint8List wallpaperBytes)?
   onDesktopWallpaperReceived;
+  final LanPairingClient? lanPairingClient;
   final OsmiumEngine Function() _isolateEngineFactory;
   final TransportOpRunner _transportOpRunner;
   final EngineOpRunner _engineOpRunner;
@@ -292,6 +301,8 @@ class RemoteSessionController extends ChangeNotifier {
   bool _audioTransportAttached = false;
   Timer? _eventPollTimer;
   Timer? _statsTimer;
+  Timer? _lanHeartbeatTimer;
+  LanSecureConnection? _lanSecureConnection;
 
   AuxTransferChannel? _auxChannel;
   StreamSubscription<NativeInputEvent>? _nativeInputSub;
@@ -376,6 +387,10 @@ class RemoteSessionController extends ChangeNotifier {
     required bool captchaRetried,
     bool authRetried = false,
   }) async {
+    if (OsmiumConstants.isLanOnlyBuild) {
+      await _connectLan(req);
+      return;
+    }
     if (_phase != SessionPhase.idle ||
         _transportHandle != null ||
         _audioTransportHandle != null ||
@@ -1036,6 +1051,249 @@ class RemoteSessionController extends ChangeNotifier {
     }
   }
 
+  Future<void> _connectLan(SessionConnectRequest req) async {
+    if (_phase != SessionPhase.idle || _transportHandle != null ||
+        _audioTransportHandle != null || _sessionHandle != null ||
+        _lanSecureConnection != null || _textureId != null) {
+      await disconnect(notifySignaling: false, resetState: false);
+    }
+    final epoch = ++_connectEpoch;
+    bool aborted() => _isStale(epoch);
+    _cancelling = false;
+    _request = req;
+    _hostName = req.targetDeviceName;
+    _viewOnly = req.viewOnly;
+    _errorMessage = null;
+    _hasReceivedFirstFrame = false;
+    _profileRestored = false;
+    _bridgeReached = false;
+    _sessionConfirmed = false;
+    _sessionEstablished = false;
+    _reliableAuxTransport = false;
+    _audioTransportConnected = false;
+    _audioTransportAttached = false;
+
+    final address = req.targetAddress?.trim() ?? '';
+    final pairing = lanPairingClient;
+    if (address.isEmpty || !_isPrivateIpv4(address) || pairing == null ||
+        (req.clientDeviceId?.trim().length ?? 0) < 6) {
+      _fail('缺少局域网设备地址或本地配对服务。请先扫描电脑端二维码完成配对，再从附近设备列表连接。');
+      return;
+    }
+    if (!engine.isAvailable) {
+      _fail('原生串流引擎加载失败，无法创建 LAN UDP 传输。');
+      return;
+    }
+
+    Pointer<Void>? videoTransport;
+    Pointer<Void>? audioTransport;
+    try {
+      unawaited(WakelockPlus.enable().catchError((_) {}));
+      unawaited(platformBridge.setImmersiveMode(true));
+      _setPhase(SessionPhase.requesting, '正在与已配对电脑建立加密连接');
+      final connection = await pairing.connectPaired(
+        address: address,
+        hostId: req.targetDeviceId,
+        hostName: req.targetDeviceName,
+        clientDeviceId: req.clientDeviceId ?? '',
+        clientDeviceName: req.clientDeviceName ?? 'Osmium Android',
+      );
+      if (aborted()) {
+        await connection.close();
+        return;
+      }
+      _lanSecureConnection = connection;
+      _sessionId = '';
+
+      final videoCreated = engine.createLanTransport();
+      if (videoCreated == null) throw StateError('Android 无法创建仅使用局域网 IPv4 的视频 UDP socket');
+      videoTransport = videoCreated.handle;
+      _transportHandle = videoTransport;
+
+      final audioCreated = engine.createLanTransport();
+      if (audioCreated != null) {
+        audioTransport = audioCreated.handle;
+        _audioTransportHandle = audioTransport;
+      }
+
+      final initialAudioCandidates = audioCreated?.candidatesJson ?? '[]';
+      await connection.channel.sendJson({
+        'type': 'session_start',
+        'v': 1,
+        'videoCandidates': videoCreated.candidatesJson,
+        'audioCandidates': initialAudioCandidates,
+        'viewOnly': req.viewOnly,
+        'desiredWidth': _settings.desiredWidth,
+        'desiredHeight': _settings.desiredHeight,
+        'desiredFps': _settings.desiredFps,
+        'desiredBitrateKbps': _settings.desiredBitrateKbps,
+        'codecPreference': _settings.codecPref.index,
+        'mouseMode': _settings.controlMode.index,
+      });
+
+      _setPhase(SessionPhase.negotiatingTransport, '正在交换局域网直连候选地址');
+      final offer = await connection.channel.receiveJson().timeout(const Duration(seconds: 12));
+      if (offer['type'] == 'session_error') {
+        throw StateError(offer['message']?.toString() ?? 'Windows 拒绝了本地会话');
+      }
+      if (offer['type'] != 'session_offer' || offer['v'] != 1) {
+        throw const FormatException('Windows 发来了无效的 LAN 会话协商消息');
+      }
+      final token = Uint8List.fromList(base64Decode(offer['sessionToken'] as String));
+      final authTag = Uint8List.fromList(base64Decode(offer['authTag'] as String));
+      if (token.length != 16 || authTag.length != 32) throw const FormatException('LAN 会话 token 或鉴权标签长度无效');
+      final expectedTag = await pairing.computeMediaAuthTag(connection.sessionKey, token);
+      if (!LanPairingClient.verifyBytes(expectedTag, authTag)) {
+        throw const FormatException('LAN 媒体鉴权标签不匹配，拒绝连接');
+      }
+      _sessionId = token.map((b) => b.toRadixString(16).padLeft(2, '0')).join().toUpperCase();
+
+      final hostVideoCandidates = _validateLanCandidates(offer['videoCandidates']?.toString() ?? '[]');
+      if (hostVideoCandidates == '[]') throw const FormatException('电脑端没有提供可用的私有 IPv4 候选地址');
+      final videoConnectFuture = _runTransportOp(
+        videoTransport.address,
+        _connectPeerOp(_isolateEngineFactory, videoTransport.address, token, hostVideoCandidates, 4500),
+      );
+
+      Future<(bool, int, String)>? audioConnectFuture;
+      if (audioTransport != null) {
+        final hostAudioCandidates = _validateLanCandidates(offer['audioCandidates']?.toString() ?? '[]', allowEmpty: true);
+        if (hostAudioCandidates != '[]') {
+          final audioToken = Uint8List.fromList(token)..[15] ^= 0xA5;
+          audioConnectFuture = _runTransportOp(
+            audioTransport.address,
+            _connectPeerOp(_isolateEngineFactory, audioTransport.address, audioToken, hostAudioCandidates, 1800),
+          );
+        }
+      }
+
+      final videoResult = await videoConnectFuture;
+      if (aborted()) return;
+      if (!videoResult.$1 || videoResult.$2 != 1) {
+        throw StateError('LAN UDP 点对点连接失败（route=${videoResult.$2}）。请确认两台设备在同一局域网、关闭 AP 客户端隔离并允许 UDP 通信。');
+      }
+      if (!engine.configureTransportCrypto(transport: videoTransport, aesKey32: connection.sessionKey, enabled: true) ||
+          !engine.setTransportKcpEnabled(transport: videoTransport, enabled: false)) {
+        throw StateError('原生视频传输加密初始化失败');
+      }
+      if (audioConnectFuture != null) {
+        try {
+          final audioResult = await audioConnectFuture.timeout(const Duration(seconds: 3));
+          _audioTransportConnected = audioResult.$1 && audioResult.$2 == 1;
+          if (_audioTransportConnected && audioTransport != null) {
+            final audioKey = await pairing.deriveMediaAudioKey(connection.sessionKey);
+            _audioTransportConnected = engine.configureTransportCrypto(transport: audioTransport, aesKey32: audioKey, enabled: true) &&
+                engine.setTransportKcpEnabled(transport: audioTransport, enabled: false);
+          }
+        } catch (_) {
+          _audioTransportConnected = false;
+        }
+      }
+
+      await connection.channel.sendJson({'type': 'client_transport_ready', 'route': videoResult.$2});
+      _setPhase(SessionPhase.authenticating, '正在验证加密媒体通道');
+      final hostReady = await connection.channel.receiveJson().timeout(const Duration(seconds: 12));
+      if (hostReady['type'] == 'session_error') {
+        throw StateError(hostReady['message']?.toString() ?? 'Windows LAN 媒体通道失败');
+      }
+      if (hostReady['type'] != 'host_transport_ready') throw const FormatException('Windows 尚未完成局域网 UDP 连接');
+
+      final authOutcome = await _runTransportOp(
+        videoTransport.address,
+        _authenticateOp(_isolateEngineFactory, videoTransport.address, authTag, _settings, 9000),
+      );
+      if (aborted()) return;
+      if (authOutcome.$1 != 1) throw StateError(authOutcome.$2.isNotEmpty ? authOutcome.$2 : 'LAN 原生媒体鉴权失败');
+
+      final ready = await connection.channel.receiveJson().timeout(const Duration(seconds: 15));
+      if (ready['type'] == 'session_error') throw StateError(ready['message']?.toString() ?? 'Windows 无法启动屏幕采集');
+      if (ready['type'] != 'session_ready') throw const FormatException('Windows 未确认会话启动');
+      if (aborted()) return;
+      _audioTransportConnected = _audioTransportConnected && ready['audio'] == true;
+
+      _setPhase(SessionPhase.startingStream, '正在启动硬件视频解码与画面渲染');
+      final surface = await platformBridge.createSurface(
+        width: _settings.desiredWidth,
+        height: _settings.desiredHeight,
+      );
+      if (surface == null || surface.textureId < 0 || aborted()) {
+        if (surface != null) unawaited(platformBridge.destroySurface());
+        throw StateError('Android 视频渲染 Surface 创建失败');
+      }
+      _textureId = surface.textureId;
+      _surfaceHandleId = surface.surfaceHandleId;
+      _sessionHandle = engine.startSession(
+        transport: videoTransport,
+        surfaceHandleId: _surfaceHandleId,
+        settings: _settings,
+      );
+      if (_sessionHandle == null) throw StateError('Android 视频解码会话启动失败');
+      if (_audioTransportConnected && audioTransport != null) {
+        _audioTransportAttached = engine.attachAudioTransport(session: _sessionHandle, audioTransport: audioTransport);
+      }
+
+      _sessionEstablished = true;
+      _sessionConfirmed = true;
+      _reliableAuxTransport = false;
+      _setupRuntimePipelines();
+      _lanHeartbeatTimer?.cancel();
+      _lanHeartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        final active = _lanSecureConnection;
+        if (active == null || _disposed) return;
+        unawaited(active.channel.sendJson({'type': 'session_ping', 'v': 1}).catchError((_) {}));
+      });
+      _setPhase(SessionPhase.streaming, '已通过局域网直连');
+      unawaited(_listenLanControl(connection, epoch));
+      unawaited(platformBridge.setOrientationLock(_orientationMode));
+    } catch (error) {
+      if (!aborted()) _fail('局域网连接失败：$error');
+    }
+  }
+
+  String _validateLanCandidates(String raw, {bool allowEmpty = false}) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List || decoded.length > 32) throw const FormatException('LAN candidate JSON 无效');
+    final accepted = <Map<String, Object>>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final ip = item['ip']?.toString() ?? '';
+      final type = item['type']?.toString() ?? '';
+      final port = item['port'] is num ? (item['port'] as num).toInt() : 0;
+      if (type != 'lan4' || port < 1 || port > 65535 || !_isPrivateIpv4(ip)) continue;
+      accepted.add({'ip': ip, 'port': port, 'type': 'lan4'});
+    }
+    if (!allowEmpty && accepted.isEmpty) throw const FormatException('没有可用的局域网私有 IPv4 地址');
+    return jsonEncode(accepted);
+  }
+
+  bool _isPrivateIpv4(String value) {
+    final parts = value.split('.');
+    if (parts.length != 4) return false;
+    final values = parts.map(int.tryParse).toList(growable: false);
+    if (values.any((v) => v == null || v < 0 || v > 255)) return false;
+    final a = values[0]!;
+    final b = values[1]!;
+    return a == 10 || (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168) || (a == 169 && b == 254);
+  }
+
+  Future<void> _listenLanControl(LanSecureConnection connection, int epoch) async {
+    try {
+      while (!_isStale(epoch) && identical(_lanSecureConnection, connection)) {
+        final message = await connection.channel.receiveJson();
+        final type = message['type']?.toString() ?? '';
+        if (type == 'session_ended' || type == 'session_error') {
+          _handleRemoteEnded(message['reason']?.toString() ?? message['message']?.toString() ?? 'Windows ended LAN session');
+          return;
+        }
+      }
+    } catch (error) {
+      if (!_isStale(epoch) && _phase == SessionPhase.streaming) {
+        _handleRemoteEnded('局域网控制连接中断：$error');
+      }
+    }
+  }
+
   Future<void> _retryAfterAuthRefresh(
     SessionConnectRequest req,
     bool captchaRetried,
@@ -1533,13 +1791,16 @@ class RemoteSessionController extends ChangeNotifier {
 
   void _setupRuntimePipelines() {
     _auxChannel?.dispose();
+    final lanSession = _lanSecureConnection != null;
     _auxChannel = AuxTransferChannel(
-      sendRaw: (bytes) => engine.sendAuxData(_sessionHandle, bytes),
+      sendRaw: lanSession ? (_) => false : (bytes) => engine.sendAuxData(_sessionHandle, bytes),
       reliableUnderlyingTransport: _reliableAuxTransport,
     );
+    // The LAN host currently exposes no AuxData callback. Explicitly negotiate
+    // these features off instead of presenting clipboard/file transfer as live.
     _auxChannel!.sendFeatureConfig(
-      sharedClipboard: _settings.sharedClipboardEnabled,
-      fileTransfer: _settings.fileTransferEnabled,
+      sharedClipboard: !lanSession && _settings.sharedClipboardEnabled,
+      fileTransfer: !lanSession && _settings.fileTransferEnabled,
     );
 
     _auxClipSub = _auxChannel!.clipboardTextStream.listen((text) {
@@ -1568,29 +1829,28 @@ class RemoteSessionController extends ChangeNotifier {
     _nativeInputSub?.cancel();
     _nativeInputSub = platformBridge.events.listen(_handleNativeInput);
 
-    unawaited(_relayBitrateSub?.cancel());
-    _relayBitrateSub = signaling.relayBitrateStream.listen((id) {
-      if (_sessionId.toUpperCase() == id && _relayWs != null) {
-        applySettings(_settings, updateVideo: true);
-      }
-    });
-    _sessionEndSub?.cancel();
-    _sessionEndSub = signaling.sessionEndedStream.listen((evt) {
-      if (evt.$1 == _sessionId && _phase == SessionPhase.streaming) {
-        // Only the host's signaling dropped: a direct UDP session keeps streaming,
-        // and the native transport times out on its own if the host is gone.
-        if (evt.$2 == SignalingClient.peerOfflineReason && _relayWs == null) return;
-        _handleRemoteEnded(evt.$2);
-      }
-    });
-
-    _sessionEstablishedSub?.cancel();
-    _sessionEstablishedSub = signaling.sessionEstablishedStream.listen((sid) {
-      if (sid == _sessionId) {
-        _sessionEstablished = true;
-        notifyListeners();
-      }
-    });
+    if (_lanSecureConnection == null) {
+      unawaited(_relayBitrateSub?.cancel());
+      _relayBitrateSub = signaling.relayBitrateStream.listen((id) {
+        if (_sessionId.toUpperCase() == id && _relayWs != null) {
+          applySettings(_settings, updateVideo: true);
+        }
+      });
+      _sessionEndSub?.cancel();
+      _sessionEndSub = signaling.sessionEndedStream.listen((evt) {
+        if (evt.$1 == _sessionId && _phase == SessionPhase.streaming) {
+          if (evt.$2 == SignalingClient.peerOfflineReason && _relayWs == null) return;
+          _handleRemoteEnded(evt.$2);
+        }
+      });
+      _sessionEstablishedSub?.cancel();
+      _sessionEstablishedSub = signaling.sessionEstablishedStream.listen((sid) {
+        if (sid == _sessionId) {
+          _sessionEstablished = true;
+          notifyListeners();
+        }
+      });
+    }
 
     // Poll native events every 16ms
     _eventPollTimer?.cancel();
@@ -1775,6 +2035,7 @@ class RemoteSessionController extends ChangeNotifier {
     final sid = _sessionId;
     if (sid.isEmpty) return;
     _sessionConfirmed = true;
+    if (_lanSecureConnection != null) return;
     signaling.sendSessionConfirm(sessionId: sid);
 
     // The signaling socket may still be reconnecting at that moment, so try
@@ -2094,6 +2355,10 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> pushLocalClipboard() async {
+    if (_lanSecureConnection != null) {
+      _emitToast('局域网版暂未开放剪贴板同步');
+      return;
+    }
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text ?? '';
     if (text.isEmpty) {
@@ -2105,6 +2370,10 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> sendFile(File file) async {
+    if (_lanSecureConnection != null) {
+      _emitToast('局域网版暂未开放文件传输');
+      return;
+    }
     if (_auxChannel == null) return;
     await _auxChannel!.sendFile(file);
   }
@@ -2124,6 +2393,15 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> _cleanupNative({required bool notifySignaling}) async {
+    _lanHeartbeatTimer?.cancel();
+    _lanHeartbeatTimer = null;
+    final lanConnection = _lanSecureConnection;
+    final wasLanSession = lanConnection != null;
+    _lanSecureConnection = null;
+    if (lanConnection != null) {
+      try { await lanConnection.channel.sendJson({'type': 'session_stop', 'v': 1}); } catch (_) {}
+      try { await lanConnection.close(); } catch (_) {}
+    }
     final restoreOrientation = platformBridge.setOrientationLock(0);
     _eventPollTimer?.cancel();
     _eventPollTimer = null;
@@ -2167,6 +2445,7 @@ class RemoteSessionController extends ChangeNotifier {
     _auxChannel = null;
 
     if (notifySignaling &&
+        !wasLanSession &&
         !_signalingEndSent &&
         _sessionId.isNotEmpty &&
         _request != null) {

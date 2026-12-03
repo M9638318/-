@@ -22,6 +22,7 @@ class AndroidUpdateService {
   );
 
   static Future<AndroidUpdate?> check(int installedVersionCode) async {
+    if (OsmiumConstants.isLanOnlyBuild) return null;
     final response = await _client.get<Map<String, dynamic>>(
       '/api/update',
       queryParameters: {'platform': 'android', 'lang': 'zh-CN'},

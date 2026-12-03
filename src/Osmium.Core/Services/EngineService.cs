@@ -1,3 +1,8 @@
+using System.Net.NetworkInformation;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Runtime.InteropServices;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
@@ -63,12 +68,15 @@ public sealed class RemotePowerActionOutcome
 
 public sealed class EngineService : IDisposable
 {
+    private const int LanIpv4TransportRoute = 1; // native TransportRoute::LanIPv4
     private readonly OsmiumLogDelegate _nativeLogDelegate;
     private readonly Timer _ltokenRefreshTimer;
     private int _rotatingWsAuth;
     private long _lastWsAuthRotateTickMs;
     private bool _initialized;
     private int _disposed;
+    private readonly SemaphoreSlim _lanHostSessionGate = new(1, 1);
+    private readonly SemaphoreSlim _lanBrokerRetryGate = new(1, 1);
 
     public SettingsService SettingsService
     {
@@ -86,6 +94,11 @@ public sealed class EngineService : IDisposable
     }
 
     public LanDiscoveryService LanDiscovery
+    {
+        get;
+    }
+
+    public LanPairingBroker LanPairing
     {
         get;
     }
@@ -143,9 +156,16 @@ public sealed class EngineService : IDisposable
             SettingsService.Identity.DeviceId,
             SettingsService.Identity.DeviceName,
             platform: "windows",
-            role: "both",
+            role: "host",
             info: Logging.Info,
             warn: Logging.Warn);
+        LanPairing = new LanPairingBroker(
+            SettingsService.Identity.DeviceId,
+            SettingsService.Identity.DeviceName,
+            SettingsService.DataDirectory,
+            Logging.Info);
+        LanPairing.SecurePeerConnected += HandleLanPairingPeerAsync;
+        NetworkChange.NetworkAddressChanged += OnLanNetworkAddressChanged;
         AccountService = new AccountService(SettingsService, Logging);
         Coordinator = new P2PCoordinator(SettingsService, Signaling, AccountService, Logging);
         DeviceWallpapers = new DeviceWallpaperStore(SettingsService.DataDirectory, Logging);
@@ -218,9 +238,39 @@ public sealed class EngineService : IDisposable
             {
                 _ = EnsureFreshLtokenForSignalingAsync();
             }
-        }, null, TimeSpan.FromMinutes(6), TimeSpan.FromMinutes(6));
+        }, null,
+            OsmiumEditionMode.IsLanOnly ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(6),
+            OsmiumEditionMode.IsLanOnly ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(6));
 
         _nativeLogDelegate = message => Logging.RawNative(message);
+    }
+
+    private void OnLanNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        if (!OsmiumEditionMode.IsLanOnly || Volatile.Read(ref _disposed) != 0 || LanPairing.IsRunning) return;
+        _ = EnsureLanPairingBrokerAsync();
+    }
+
+    private async Task EnsureLanPairingBrokerAsync()
+    {
+        try
+        {
+            // Give DHCP/Wi-Fi interface state time to settle before binding.
+            await Task.Delay(TimeSpan.FromSeconds(1.2)).ConfigureAwait(false);
+            await _lanBrokerRetryGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref _disposed) != 0 || LanPairing.IsRunning) return;
+                await LanPairing.StartAsync().ConfigureAwait(false);
+                Logging.Info("LAN secure pairing broker started after network interface change.");
+            }
+            finally { _lanBrokerRetryGate.Release(); }
+        }
+        catch (Exception ex)
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+                Logging.Warn($"LAN pairing broker retry failed: {ex.Message}");
+        }
     }
 
     public bool Initialize()
@@ -247,6 +297,18 @@ public sealed class EngineService : IDisposable
             // only advertises presence; it does not establish or authorize sessions.
             LanDiscovery.UpdateIdentity(SettingsService.Identity.DeviceId, SettingsService.Identity.DeviceName);
             LanDiscovery.Start();
+            if (OsmiumEditionMode.IsLanOnly)
+            {
+                try
+                {
+                    LanPairing.StartAsync().GetAwaiter().GetResult();
+                    Logging.Info("LAN secure pairing broker started.");
+                }
+                catch (Exception ex)
+                {
+                    Logging.Warn($"LAN pairing broker did not start (no usable LAN interface or port unavailable): {ex.Message}");
+                }
+            }
 
             ConnectSignaling();
 
@@ -258,6 +320,279 @@ public sealed class EngineService : IDisposable
             return false;
         }
     }
+
+    private async Task HandleLanPairingPeerAsync(LanSecureConnection connection)
+    {
+        try
+        {
+            await using (connection)
+            {
+                if (connection.Handshake.IsNewPairing)
+                {
+                    await connection.Channel.SendJsonAsync(new
+                    {
+                        type = "pairing_complete",
+                        deviceId = SettingsService.Identity.DeviceId,
+                        deviceName = SettingsService.Identity.DeviceName,
+                        paired = true,
+                        protocol = 1
+                    }).ConfigureAwait(false);
+                    using var pairingTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var response = await connection.Channel.ReceiveJsonAsync(pairingTimeout.Token).ConfigureAwait(false);
+                    if (GetJsonString(response.RootElement, "type") == "pairing_ack")
+                        Logging.Info($"LAN pairing acknowledged by {connection.PeerDeviceName}.");
+                    return;
+                }
+
+                using var sessionTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var request = await connection.Channel.ReceiveJsonAsync(sessionTimeout.Token).ConfigureAwait(false);
+                if (GetJsonString(request.RootElement, "type") != "session_start")
+                    throw new InvalidDataException("配对设备未发送有效的 LAN 会话请求");
+                await RunLanHostSessionAsync(connection, request.RootElement).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Logging.Info($"LAN peer timed out: {connection.PeerDeviceName}");
+        }
+        catch (Exception ex)
+        {
+            Logging.Warn($"LAN secure session ended: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private async Task RunLanHostSessionAsync(LanSecureConnection connection, JsonElement request)
+    {
+        if (!await _lanHostSessionGate.WaitAsync(0).ConfigureAwait(false))
+        {
+            await connection.Channel.SendJsonAsync(new { type = "session_error", code = "HOST_BUSY", message = "电脑正在被其他设备控制" }).ConfigureAwait(false);
+            return;
+        }
+
+        IntPtr videoTransport = IntPtr.Zero;
+        IntPtr audioTransport = IntPtr.Zero;
+        IntPtr hostHandle = IntPtr.Zero;
+        bool hostAudioReady = false;
+        OsmiumHostEndedDelegate? endedCallback = null;
+        OsmiumHostDriverConfirmDelegate? driverConfirmCallback = null;
+        Task<(int ok, int route, string endpoint)>? audioConnectTask = null;
+        var ended = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var settings = SettingsService.Settings;
+            if (!settings.AllowRemoteControl)
+                throw new UnauthorizedAccessException("Windows 设置中已关闭允许远程控制");
+
+            string clientCandidates = ValidateLanCandidates(GetJsonString(request, "videoCandidates"));
+            string clientAudioCandidates = ValidateLanCandidates(GetJsonString(request, "audioCandidates"), allowEmpty: true);
+            // The host generates the media token only after the paired control
+            // channel is authenticated. The Android client never chooses it.
+            byte[] sessionToken = RandomNumberGenerator.GetBytes(16);
+            bool viewOnly = GetJsonBool(request, "viewOnly");
+
+            byte[] sessionKey = connection.Handshake.SessionKey;
+            byte[] audioKey;
+            using (var hmac = new HMACSHA256(sessionKey))
+                audioKey = hmac.ComputeHash(Encoding.ASCII.GetBytes("OSM2-AUDIO-KEY"));
+            byte[] audioToken = (byte[])sessionToken.Clone();
+            audioToken[15] ^= 0xA5;
+            byte[] authTag = HMACSHA256.HashData(sessionKey,
+                Encoding.ASCII.GetBytes("OSMIUM-LAN-UDP-AUTH-V1|" + Convert.ToHexString(sessionToken)));
+
+            var candidates = new StringBuilder(16384);
+            if (NativeMethods.Osmium_CreateLanTransport(out videoTransport, candidates, candidates.Capacity) == 0 || videoTransport == IntPtr.Zero)
+                throw new InvalidOperationException("无法创建本地视频 UDP 传输端口");
+            string hostCandidates = candidates.ToString();
+
+            string hostAudioCandidates = "[]";
+            if (settings.HostCaptureAudio && NativeMethods.Osmium_CreateLanTransport(out audioTransport, candidates, candidates.Capacity) != 0 && audioTransport != IntPtr.Zero)
+            {
+                hostAudioCandidates = candidates.ToString();
+            }
+
+            await connection.Channel.SendJsonAsync(new
+            {
+                type = "session_offer",
+                v = 1,
+                sessionToken = Convert.ToBase64String(sessionToken),
+                authTag = Convert.ToBase64String(authTag),
+                videoCandidates = hostCandidates,
+                audioCandidates = hostAudioCandidates
+            }).ConfigureAwait(false);
+
+            var videoConnectTask = Task.Run(() =>
+            {
+                int route = 0;
+                var endpoint = new StringBuilder(256);
+                int ok = NativeMethods.Osmium_ConnectPeerP2P(videoTransport, sessionToken, 2, clientCandidates, 4500, out route, endpoint, endpoint.Capacity);
+                return (ok, route, endpoint: endpoint.ToString());
+            });
+            if (audioTransport != IntPtr.Zero && clientAudioCandidates != "[]")
+            {
+                audioConnectTask = Task.Run(() =>
+                {
+                    int route = 0;
+                    var endpoint = new StringBuilder(256);
+                    int ok = NativeMethods.Osmium_ConnectPeerP2P(audioTransport, audioToken, 2, clientAudioCandidates, 1800, out route, endpoint, endpoint.Capacity);
+                    return (ok, route, endpoint: endpoint.ToString());
+                });
+            }
+
+            var videoConnect = await videoConnectTask.ConfigureAwait(false);
+            if (videoConnect.ok == 0 || videoConnect.route != LanIpv4TransportRoute)
+                throw new IOException("LAN 视频 UDP 直连失败或协商到了非 LAN 路由；请检查同一子网、客户端隔离和 Windows 防火墙");
+            // Punch messages are protocol control packets and must remain in their
+            // native bootstrap format. Turn on AES-GCM only after the direct peer
+            // has been selected, before the authenticated media handshake starts.
+            ConfigureLanNativeTransport(videoTransport, sessionKey);
+            await connection.Channel.SendJsonAsync(new { type = "host_transport_ready", route = videoConnect.route }).ConfigureAwait(false);
+            using (var readyTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+            using (var ready = await connection.Channel.ReceiveJsonAsync(readyTimeout.Token).ConfigureAwait(false))
+            {
+                if (GetJsonString(ready.RootElement, "type") != "client_transport_ready")
+                    throw new InvalidDataException("Android 尚未完成 LAN UDP 传输连接");
+            }
+
+            if (NativeMethods.Osmium_WaitClientAuthHost(videoTransport, authTag, new byte[32], 0, 10000, out var negotiated) != 1)
+                throw new UnauthorizedAccessException("LAN 媒体通道鉴权失败");
+
+            if (audioConnectTask != null)
+            {
+                try
+                {
+                    var audioResult = await audioConnectTask.ConfigureAwait(false);
+                    hostAudioReady = audioResult.ok != 0 && audioResult.route == LanIpv4TransportRoute;
+                    if (hostAudioReady && audioTransport != IntPtr.Zero)
+                        ConfigureLanNativeTransport(audioTransport, audioKey);
+                }
+                catch (Exception ex) { Logging.Warn($"LAN audio setup skipped: {ex.Message}"); }
+            }
+
+            var hostCfg = new OsmiumHostConfig
+            {
+                DisplayIndex = settings.HostDisplayIndex,
+                MaxWidth = settings.HostMaxWidth,
+                MaxHeight = settings.HostMaxHeight,
+                MaxFps = settings.HostLimitVideoRates ? settings.HostMaxFps : 0,
+                MaxBitrateKbps = settings.HostLimitVideoRates ? settings.HostMaxBitrateKbps : 0,
+                CodecPreference = (int)settings.HostCodec,
+                EncoderPreference = (int)settings.HostEncoderMode,
+                CaptureAudio = settings.HostCaptureAudio && hostAudioReady ? 1 : 0,
+                AllowInputControl = !viewOnly && settings.HostAllowInputControl ? 1 : 0,
+                CaptureCursor = settings.HostCaptureCursor ? 1 : 0,
+                AllowRemoteDriverMgmt = 0,
+                RequireLocalDriverConfirm = settings.HostRequireDriverConfirm ? 1 : 0,
+                PreferredEncoderGpuId = string.IsNullOrWhiteSpace(settings.PreferredEncoderGpuId) ? null : settings.PreferredEncoderGpuId.Trim()
+            };
+
+            endedCallback = (_, message) => ended.TrySetResult(message ?? "Host ended session");
+            driverConfirmCallback = _ => 0;
+            var callbacks = new OsmiumHostCallbacks
+            {
+                OnStatsUpdated = IntPtr.Zero,
+                OnEnded = Marshal.GetFunctionPointerForDelegate(endedCallback),
+                OnLog = IntPtr.Zero,
+                OnConfirmDriverAction = Marshal.GetFunctionPointerForDelegate(driverConfirmCallback),
+                OnAuxData = IntPtr.Zero
+            };
+            if (NativeMethods.Osmium_StartHostSession(videoTransport, in hostCfg, in negotiated, in callbacks, out hostHandle) == 0 || hostHandle == IntPtr.Zero)
+                throw new InvalidOperationException("Windows 原生屏幕采集或编码器启动失败");
+
+            if (hostAudioReady && audioTransport != IntPtr.Zero)
+                NativeMethods.Osmium_AttachHostAudioTransport(hostHandle, audioTransport);
+            else if (settings.HostCaptureAudio)
+                Logging.Warn("LAN audio UDP was unavailable; video remains active without audio");
+
+            await connection.Channel.SendJsonAsync(new { type = "session_ready", audio = hostAudioReady }).ConfigureAwait(false);
+            Logging.Info($"LAN session started: {connection.PeerDeviceName}; route={videoConnect.route}; endpoint={videoConnect.endpoint}; viewOnly={viewOnly}");
+
+            while (true)
+            {
+                Task<JsonDocument> receive = connection.Channel.ReceiveJsonAsync();
+                Task delay = Task.Delay(TimeSpan.FromSeconds(20));
+                Task winner = await Task.WhenAny(receive, ended.Task, delay).ConfigureAwait(false);
+                if (winner == ended.Task)
+                {
+                    string reason = await ended.Task.ConfigureAwait(false);
+                    try { await connection.Channel.SendJsonAsync(new { type = "session_ended", reason }).ConfigureAwait(false); } catch { }
+                    break;
+                }
+                if (winner == delay)
+                    throw new TimeoutException("LAN 心跳超时，连接已断开");
+                using JsonDocument control = await receive.ConfigureAwait(false);
+                string controlType = GetJsonString(control.RootElement, "type");
+                if (controlType == "session_stop") break;
+                if (controlType == "session_ping")
+                    await connection.Channel.SendJsonAsync(new { type = "session_pong", tick = Environment.TickCount64 }).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            try { await connection.Channel.SendJsonAsync(new { type = "session_error", code = "LAN_SESSION_FAILED", message = ex.Message }).ConfigureAwait(false); } catch { }
+            Logging.Warn($"LAN host session failed: {ex.Message}");
+        }
+        finally
+        {
+            if (audioConnectTask != null && !audioConnectTask.IsCompleted)
+            {
+                try { await audioConnectTask.ConfigureAwait(false); } catch { }
+            }
+            if (hostHandle != IntPtr.Zero)
+            {
+                try { NativeMethods.Osmium_StopHostSession(hostHandle); } catch { }
+            }
+            if (audioTransport != IntPtr.Zero)
+            {
+                try { NativeMethods.Osmium_DestroyTransport(audioTransport); } catch { }
+            }
+            if (videoTransport != IntPtr.Zero)
+            {
+                try { NativeMethods.Osmium_DestroyTransport(videoTransport); } catch { }
+            }
+            if (endedCallback != null) GC.KeepAlive(endedCallback);
+            if (driverConfirmCallback != null) GC.KeepAlive(driverConfirmCallback);
+            _lanHostSessionGate.Release();
+        }
+    }
+
+    private static void ConfigureLanNativeTransport(IntPtr transport, byte[] key)
+    {
+        if (NativeMethods.Osmium_SetTransportKey(transport, key) == 0 ||
+            NativeMethods.Osmium_SetTransportEncryption(transport, 1) == 0 ||
+            NativeMethods.Osmium_SetTransportKcpEnabled(transport, 0) == 0)
+            throw new CryptographicException("原生 LAN UDP 加密初始化失败");
+    }
+
+    private static string ValidateLanCandidates(string json, bool allowEmpty = false)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 16384)
+            throw new InvalidDataException("LAN candidate list missing or too large");
+        using JsonDocument document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("LAN candidate list invalid");
+        var accepted = new List<object>();
+        foreach (var item in document.RootElement.EnumerateArray().Take(32))
+        {
+            string ipText = GetJsonString(item, "ip");
+            string type = GetJsonString(item, "type");
+            int port = GetJsonInt(item, "port");
+            if (type != "lan4" || port is < 1 or > 65535 || !System.Net.IPAddress.TryParse(ipText, out var ip) ||
+                ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                !LanDiscoveryService.IsPrivateOrLinkLocalAddress(ip)) continue;
+            accepted.Add(new { ip = ip.ToString(), port, type = "lan4" });
+        }
+        if (!allowEmpty && accepted.Count == 0) throw new InvalidDataException("No private IPv4 LAN candidates were supplied");
+        return JsonSerializer.Serialize(accepted);
+    }
+
+    private static string GetJsonString(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? string.Empty : string.Empty;
+    private static int GetJsonInt(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.TryGetInt32(out int result) ? result : 0;
+    private static bool GetJsonBool(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
+    public string CreateLanPairingInvite() => LanPairing.CreatePairingInvite();
 
     public void RefreshDisplays()
     {
@@ -328,6 +663,13 @@ public sealed class EngineService : IDisposable
 
     public void ConnectSignaling()
     {
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            LanDiscovery.UpdateIdentity(SettingsService.Identity.DeviceId, SettingsService.Identity.DeviceName);
+            Logging.Info("LAN Edition: SignalingClient.Start skipped.");
+            return;
+        }
+
         var id = SettingsService.Identity;
         var powerProfile = GetLocalPowerProfile();
         Signaling.Start(SettingsService.Settings.SignalingServerUrl, id.DeviceId, id.DeviceName,
@@ -341,6 +683,7 @@ public sealed class EngineService : IDisposable
     public Task SyncSignalingStatusAsync()
     {
         LanDiscovery.UpdateIdentity(SettingsService.Identity.DeviceId, SettingsService.Identity.DeviceName);
+        if (OsmiumEditionMode.IsLanOnly) return Task.CompletedTask;
         var powerProfile = GetLocalPowerProfile();
         return Signaling.UpdateStatusAsync(
             Coordinator.EffectiveAllowRemoteControl,
@@ -451,6 +794,35 @@ public sealed class EngineService : IDisposable
         return NativeMethods.Osmium_AddGamepadMapping(mapping) != 0;
     }
 
+    /// <summary>
+    /// Creates a local-only UDP transport and returns candidates from local interfaces.
+    /// This entry point deliberately skips STUN/DNS; it does not perform pairing or session negotiation.
+    /// </summary>
+    public bool TryCreateLanTransport(out IntPtr transport, out string candidatesJson)
+    {
+        transport = IntPtr.Zero;
+        candidatesJson = "[]";
+        if (!_initialized) return false;
+
+        var buffer = new System.Text.StringBuilder(16 * 1024);
+        if (NativeMethods.Osmium_CreateLanTransport(out transport, buffer, buffer.Capacity) == 0)
+        {
+            transport = IntPtr.Zero;
+            return false;
+        }
+
+        candidatesJson = buffer.ToString();
+        return true;
+    }
+
+    public void DestroyLanTransport(IntPtr transport)
+    {
+        if (transport != IntPtr.Zero)
+        {
+            NativeMethods.Osmium_DestroyTransport(transport);
+        }
+    }
+
     private async Task EnsureFreshLtokenForSignalingAsync()
     {
         if (!AccountService.IsLoggedIn) return;
@@ -482,6 +854,8 @@ public sealed class EngineService : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
         _ltokenRefreshTimer.Dispose();
+        NetworkChange.NetworkAddressChanged -= OnLanNetworkAddressChanged;
+        try { LanPairing.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
         LanDiscovery.Dispose();
         QuickLaunch.Dispose();
         Coordinator.Dispose();

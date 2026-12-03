@@ -5,6 +5,7 @@ import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/account_models.dart';
+import '../../core/constants/osmium_constants.dart';
 import '../../core/theme/osmium_motion.dart';
 import '../../core/theme/osmium_theme.dart';
 import '../../services/session/remote_session_controller.dart';
@@ -35,7 +36,7 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell>
     with WidgetsBindingObserver {
-  int _tabIndex = 0;
+  int _tabIndex = OsmiumConstants.isLanOnlyBuild ? 2 : 0;
   final ValueNotifier<bool> _dockHidden = ValueNotifier(false);
   StreamSubscription<void>? _unreachableSub;
   StreamSubscription<String>? _deepLinkSub;
@@ -68,7 +69,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      unawaited(_checkForUpdate());
+      if (!OsmiumConstants.isLanOnlyBuild) unawaited(_checkForUpdate());
       await app.initialize();
       final initialLink = await bridge.getInitialDeepLink();
       if (initialLink != null && mounted) {
@@ -78,7 +79,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   }
 
   Future<void> _handleExternalDeepLink(String rawLink) async {
-    if (_handlingDeepLink || !mounted) return;
+    if (OsmiumConstants.isLanOnlyBuild || _handlingDeepLink || !mounted) return;
     final parsed = QrParsedRequest.tryParseExternalDeepLink(rawLink);
     if (parsed == null) return;
 
@@ -133,12 +134,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
       await route.completed;
     } finally {
       _remoteSessionOpen = false;
-      if (mounted) unawaited(_checkForUpdate());
+      if (mounted && !OsmiumConstants.isLanOnlyBuild) unawaited(_checkForUpdate());
     }
   }
 
   Future<void> _checkForUpdate() async {
-    if (_checkingForUpdate) return;
+    if (OsmiumConstants.isLanOnlyBuild || _checkingForUpdate) return;
     _checkingForUpdate = true;
     try {
       final bridge = ref.read(platformBridgeProvider);

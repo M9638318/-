@@ -954,6 +954,29 @@ extern "C"
         return 1;
     }
 
+    int32_t OsmiumMobile_CreateLanTransport(
+        void** outTransport,
+        char* outCandidatesJson,
+        int32_t jsonCap)
+    {
+        if (!outTransport) return 0;
+        *outTransport = nullptr;
+        auto* transport = new MobileTransport();
+        std::string json;
+        if (!transport->InitializeAndProbeStun(nullptr, 0, json, false))
+        {
+            delete transport;
+            return 0;
+        }
+        if (outCandidatesJson && jsonCap > 0)
+        {
+            std::strncpy(outCandidatesJson, json.c_str(), static_cast<size_t>(jsonCap - 1));
+            outCandidatesJson[jsonCap - 1] = '\0';
+        }
+        *outTransport = transport;
+        return 1;
+    }
+
     int32_t OsmiumMobile_ConnectPeerP2P(
         void* transport,
         const uint8_t* sessionToken16,

@@ -108,6 +108,12 @@ OSMIUM_MOBILE_API int32_t OsmiumMobile_CreateTransport(
     char* outCandidatesJson,
     int32_t jsonCap);
 
+// Creates a local-interface-only UDP transport without STUN, DNS, or cloud access.
+OSMIUM_MOBILE_API int32_t OsmiumMobile_CreateLanTransport(
+    void** outTransport,
+    char* outCandidatesJson,
+    int32_t jsonCap);
+
 OSMIUM_MOBILE_API int32_t OsmiumMobile_ConnectPeerP2P(
     void* transport,
     const uint8_t* sessionToken16,

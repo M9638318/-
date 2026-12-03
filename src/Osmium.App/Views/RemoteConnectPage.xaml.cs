@@ -87,7 +87,7 @@ public sealed partial class RemoteConnectPage : Page
             string discovered = string.Join(
                 Environment.NewLine,
                 peers.Select(peer => $"• {peer.DeviceName}  ({peer.Address}, {peer.Platform})"));
-            LanPeerStatusText.Text = $"发现 {peers.Count} 台设备：{Environment.NewLine}{discovered}{Environment.NewLine}当前阶段仅完成设备发现，局域网配对和离线串流仍在开发中。";
+            LanPeerStatusText.Text = $"发现 {peers.Count} 台设备：{Environment.NewLine}{discovered}{Environment.NewLine}纯局域网版本：账号、云信令、STUN/TURN 与云中继均已关闭。当前已完成发现；本地安全配对与媒体会话尚未接通。";
         });
     }
 
@@ -96,7 +96,8 @@ public sealed partial class RemoteConnectPage : Page
         DispatcherQueue.TryEnqueue(UpdateConnectButtonState);
     }
 
-    private bool CanInitiateRemote => App.Engine.AccountService.IsLoggedIn || App.Engine.Signaling.GuestControllerEnabled;
+    private bool CanInitiateRemote => !OsmiumEditionMode.IsLanOnly &&
+                                      (App.Engine.AccountService.IsLoggedIn || App.Engine.Signaling.GuestControllerEnabled);
 
     private void OnAccountSessionChanged()
     {
@@ -114,6 +115,10 @@ public sealed partial class RemoteConnectPage : Page
         RecentSessionsGrid.IsEnabled = canInteractOutgoing;
         ClearHistoryBtn.IsEnabled = !isHostControlled;
         PartnerLoginHintPanel.Visibility = isLoggedIn ? Visibility.Collapsed : Visibility.Visible;
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            PartnerLoginHintText.Text = "纯局域网模式：设备发现已启用；安全配对和远程会话正在接入中。此构建不会连接账号或云服务器。";
+        }
 
         if (!isLoggedIn || isHostControlled)
         {

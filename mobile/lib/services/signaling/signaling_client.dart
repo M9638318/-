@@ -263,6 +263,7 @@ class SignalingClient {
     String deviceSecret = '',
     String? ltoken,
   }) {
+    if (OsmiumConstants.isLanOnlyBuild) return;
     _serverUrl = normalizeServerUrl(serverUrl);
     _deviceId = DeviceIdentity.normalizeDeviceId(deviceId);
     _deviceSecret = deviceSecret.trim();
@@ -306,7 +307,7 @@ class SignalingClient {
   }
 
   void retryNow() {
-    if (!_running || _connecting) return;
+    if (OsmiumConstants.isLanOnlyBuild || !_running || _connecting) return;
     _reconnectAttempt = 0;
     _failures = 0;
     if (_state != SignalingConnectionState.disconnected) return;
@@ -314,7 +315,7 @@ class SignalingClient {
   }
 
   void ensureAlive({bool forceProbe = false}) {
-    if (!_running || _connecting) return;
+    if (OsmiumConstants.isLanOnlyBuild || !_running || _connecting) return;
     final ws = _ws;
     if (ws == null ||
         ws.readyState != WebSocket.open ||

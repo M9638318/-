@@ -7,6 +7,8 @@ import '../../core/models/account_models.dart';
 import '../../core/models/osmium_settings.dart';
 import '../../core/models/remote_session_profile.dart';
 import '../../services/session/remote_session_controller.dart';
+import '../../services/network/lan_secure_channel.dart';
+import '../../core/constants/osmium_constants.dart';
 import '../../state/app_controller.dart';
 import '../auth/captcha_webview_page.dart';
 import 'widgets/session_signals.dart';
@@ -46,6 +48,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       onDesktopWallpaperReceived: (deviceId, bytes) {
         app.saveDeviceWallpaper(deviceId, bytes);
       },
+      lanPairingClient: OsmiumConstants.isLanOnlyBuild
+          ? LanPairingClient(storage: app.secureStorage)
+          : null,
     );
     _signals = SessionSignals(_session);
 
@@ -62,24 +67,23 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
           : widget.request.accessCode,
       sameAccount: widget.request.sameAccount,
     );
+    if (OsmiumConstants.isLanOnlyBuild) {
+      if (!mounted) return;
+      await _session.connect(widget.request, ltoken: '');
+      return;
+    }
     String ltoken = app.accountService.currentLtoken;
     final sess = app.accountService.session;
     if (app.accountService.isLoggedIn &&
-        (ltoken.isEmpty ||
-            sess == null ||
-            sess.isLtokenExpiringSoon ||
+        (ltoken.isEmpty || sess == null || sess.isLtokenExpiringSoon ||
             !app.signaling.isAccountAuthenticated)) {
-      ltoken = (await app.refreshLtokenForRemoteConnect()) ??
-          app.accountService.currentLtoken;
+      ltoken = (await app.refreshLtokenForRemoteConnect()) ?? app.accountService.currentLtoken;
     } else {
       await app.accountService.ensureAuthenticated();
       ltoken = app.accountService.currentLtoken;
     }
     if (!mounted) return;
-    await _session.connect(
-      widget.request,
-      ltoken: ltoken,
-    );
+    await _session.connect(widget.request, ltoken: ltoken);
   }
 
   Future<bool> _solveCaptcha(AccountChallengeInfo challenge) async {

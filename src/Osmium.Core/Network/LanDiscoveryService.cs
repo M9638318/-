@@ -262,13 +262,19 @@ public sealed class LanDiscoveryService : IDisposable
 
     private static IEnumerable<IPAddress> GetBroadcastAddresses()
     {
-        var addresses = new HashSet<IPAddress> { IPAddress.Broadcast };
+        var addresses = new HashSet<IPAddress>();
+        string[] virtualAdapterMarkers = { "tailscale", "wireguard", "wintun", "zerotier", "easytier", "nebula", "headscale" };
         try
         {
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != OperationalStatus.Up ||
-                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp) continue;
+                string adapterText = $"{nic.Name} {nic.Description}";
+                string interfaceName = nic.Name.Trim();
+                bool virtualName = new[] { "tun", "utun", "tap", "wg", "tailscale", "zerotier", "zt", "easytier", "nebula", "headscale" }
+                    .Any(prefix => interfaceName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+                if (virtualName || virtualAdapterMarkers.Any(marker => adapterText.Contains(marker, StringComparison.OrdinalIgnoreCase))) continue;
 
                 foreach (UnicastIPAddressInformation unicast in nic.GetIPProperties().UnicastAddresses)
                 {
@@ -291,6 +297,8 @@ public sealed class LanDiscoveryService : IDisposable
         catch (NetworkInformationException) { }
         return addresses;
     }
+
+    public static bool IsPrivateOrLinkLocalAddress(IPAddress address) => IsPrivateOrLinkLocalIPv4(address);
 
     private static bool IsPrivateOrLinkLocalIPv4(IPAddress address)
     {

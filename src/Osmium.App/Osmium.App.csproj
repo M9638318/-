@@ -6,9 +6,9 @@
         <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
         <RootNamespace>Osmium.App</RootNamespace>
         <AssemblyName>Osmium</AssemblyName>
-        <Version>1.1.2</Version>
-        <AssemblyVersion>1.1.2</AssemblyVersion>
-        <FileVersion>1.1.2</FileVersion>
+        <Version>1.2.0</Version>
+        <AssemblyVersion>1.2.0</AssemblyVersion>
+        <FileVersion>1.2.0</FileVersion>
         <Copyright>Copyright © Osmium Development Team</Copyright>
         <DefaultLanguage>zh-CN</DefaultLanguage>
         <SatelliteResourceLanguages>zh-CN;zh-Hans;en-US</SatelliteResourceLanguages>
@@ -34,6 +34,7 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0"/>
+        <PackageReference Include="QRCoder" Version="1.6.0"/>
         <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.29648.1000-preview"/>
     </ItemGroup>
 
@@ -76,7 +77,8 @@
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         </Content>
-        <Content Include="Assets\zh-cn-l.ttf">
+        <Content Include="Assets\zh-cn-l-subset.ttf">
+            <Link>Assets\zh-cn-l.ttf</Link>
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         </Content>

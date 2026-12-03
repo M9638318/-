@@ -10,9 +10,9 @@
         <Platforms>x64</Platforms>
         <RootNamespace>Osmium.Core</RootNamespace>
         <AssemblyName>Osmium.Core</AssemblyName>
-        <Version>1.1.2</Version>
-        <AssemblyVersion>1.1.2</AssemblyVersion>
-        <FileVersion>1.1.2</FileVersion>
+        <Version>1.1.3</Version>
+        <AssemblyVersion>1.1.3</AssemblyVersion>
+        <FileVersion>1.1.3</FileVersion>
         <Copyright>Copyright © Osmium Development Team</Copyright>
     </PropertyGroup>
 

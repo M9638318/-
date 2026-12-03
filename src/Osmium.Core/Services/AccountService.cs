@@ -77,12 +77,14 @@ public sealed partial class AccountService : IDisposable
             settings.DataDirectory,
             settings.IsServiceHostMode ? ServiceAutoStartHelper.ServiceSessionFileName : SessionFileName);
 
-        var handler = new HttpClientHandler
-        {
-            Proxy = Osmium.Core.Network.LocalProxyPolicy.Instance,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-            AllowAutoRedirect = false
-        };
+        HttpMessageHandler handler = OsmiumEditionMode.IsLanOnly
+            ? new LanOnlyHttpMessageHandler()
+            : new HttpClientHandler
+            {
+                Proxy = Osmium.Core.Network.LocalProxyPolicy.Instance,
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+                AllowAutoRedirect = false
+            };
         _httpClient = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(25)
@@ -183,7 +185,7 @@ public sealed partial class AccountService : IDisposable
 
     public async Task InitializeOnStartupAsync()
     {
-        if (!IsLoggedIn) return;
+        if (OsmiumEditionMode.IsLanOnly || !IsLoggedIn) return;
         try
         {
             var res = await RotateLtokenAsync();
@@ -200,6 +202,7 @@ public sealed partial class AccountService : IDisposable
 
     public async Task<bool> EnsureAuthenticatedAsync()
     {
+        if (OsmiumEditionMode.IsLanOnly) return false;
         if (HasLtoken) return true;
         if (!IsLoggedIn) return false;
         var rotate = await RotateLtokenAsync();

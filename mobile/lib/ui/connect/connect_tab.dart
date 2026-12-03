@@ -6,11 +6,13 @@ import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/device_identity.dart';
+import '../../core/constants/osmium_constants.dart';
 import '../../core/models/osmium_settings.dart';
 import '../../core/theme/osmium_motion.dart';
 import '../../core/theme/osmium_theme.dart';
 import '../../services/session/remote_session_controller.dart';
 import '../../state/app_controller.dart';
+import 'lan_pairing_scan_page.dart';
 import '../shared/home_widgets.dart';
 import '../shared/session_launcher.dart';
 import '../widgets/osmium_motion_widgets.dart';
@@ -164,9 +166,129 @@ class _ConnectTabState extends ConsumerState<ConnectTab> {
     });
   }
 
+
+  Future<void> _scanAndPairLan(AppController app) async {
+    final invite = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const LanPairingScanPage()),
+    );
+    if (!mounted || invite == null || invite.isEmpty) return;
+    try {
+      final peerName = await app.pairLanInvitation(invite);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已安全配对：$peerName。电脑已保存此手机的授权密钥。')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('局域网配对失败：$error')),
+      );
+    }
+  }
+
+  Widget _buildLanOnlyPage(BuildContext context, AppController app) {
+    final colors = MiuixTheme.of(context).colors;
+    final topPad = MediaQuery.paddingOf(context).top;
+    return MiuixScaffold(
+      content: (_) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(16, topPad + OsmiumTopHeader.barHeight + 12, 16, widget.bottomInset + 24),
+            children: [
+              Text('局域网设备', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 8),
+              Text('Osmium LAN Edition · 不需要账号、云服务器或互联网。', style: TextStyle(color: colors.onSurfaceVariantSummary)),
+              const SizedBox(height: 16),
+              OsmiumSurfaceCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('安全配对', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Text('先在 Windows Osmium 的设置页生成配对二维码，再用这里扫描。首次配对需要在电脑端手动确认。', style: TextStyle(color: colors.onSurfaceVariantSummary)),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () => _scanAndPairLan(app),
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('扫描 Windows 配对二维码'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              OsmiumSurfaceCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      const Icon(Icons.wifi_tethering_rounded),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('附近的 Osmium 设备', style: Theme.of(context).textTheme.titleMedium)),
+                      Text('${app.lanPeers.length}', style: Theme.of(context).textTheme.titleMedium),
+                    ]),
+                    const SizedBox(height: 12),
+                    if (app.lanDiscoveryError != null)
+                      Text('局域网发现启动失败：${app.lanDiscoveryError}', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    if (app.lanPeers.isEmpty && app.lanDiscoveryError == null)
+                      Text('正在搜索同一 Wi-Fi / 有线网络中的设备。请确认路由器没有启用客户端隔离。', style: TextStyle(color: colors.onSurfaceVariantSummary)),
+                    for (final peer in app.lanPeers) ...[
+                      const Divider(height: 18),
+                      Row(children: [
+                        const Icon(Icons.desktop_windows_rounded, size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(peer.deviceName, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Text('${peer.address} · ${peer.platform}', style: TextStyle(fontSize: 12, color: colors.onSurfaceVariantSummary)),
+                        ])),
+                        if (peer.platform == 'windows')
+                          FutureBuilder<bool>(
+                            future: app.hasLanPairing(peer.deviceId),
+                            builder: (context, snapshot) {
+                              final paired = snapshot.data == true;
+                              return FilledButton.tonal(
+                                onPressed: paired && !_launching ? () => _launch(SessionConnectRequest(
+                                  targetDeviceId: peer.deviceId,
+                                  targetDeviceName: peer.deviceName,
+                                  targetAddress: peer.address,
+                                  clientDeviceId: app.identity.deviceId,
+                                  clientDeviceName: app.identity.deviceName,
+                                )) : null,
+                                child: Text(snapshot.connectionState != ConnectionState.done ? '检查授权' : paired ? '连接' : '先配对'),
+                              );
+                            },
+                          )
+                        else
+                          const Text('仅发现', style: TextStyle(fontSize: 12)),
+                      ]),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              OsmiumSurfaceCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('当前构建状态', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Text('账号登录、云信令、STUN/TURN、云中继和在线更新已关闭。已接通一次性二维码配对、双向密钥证明、DPAPI / Android 安全存储、AES-256-GCM 控制通道，以及原生 LAN IPv4 视频/音频/输入会话路径。首次连接需 Windows 本机确认；音频受 Android 版本和设备支持影响。当前源码已做静态协议测试，但尚未在真实 Windows 与手机之间完成设备联测。', style: TextStyle(color: colors.onSurfaceVariantSummary)),
+                ]),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
+    if (OsmiumConstants.isLanOnlyBuild) {
+      return _buildLanOnlyPage(context, app);
+    }
     final theme = MiuixTheme.of(context);
     final colors = theme.colors;
     final isDark = theme.brightness == Brightness.dark;

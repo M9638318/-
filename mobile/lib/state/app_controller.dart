@@ -14,6 +14,7 @@ import '../services/account/account_service.dart';
 import '../services/engine/osmium_engine.dart';
 import '../services/engine/platform_bridge.dart';
 import '../services/network/lan_discovery_service.dart';
+import '../services/network/lan_secure_channel.dart';
 import '../services/network/lan_peer.dart';
 import '../services/network/wake_on_lan_service.dart';
 import '../services/signaling/signaling_client.dart';
@@ -60,6 +61,7 @@ class AppController extends ChangeNotifier {
     required this.settingsRepo,
     required this.accountService,
     required this.signaling,
+    required this.secureStorage,
     DeviceWallpaperStore? wallpaperStore,
   }) : wallpaperStore = wallpaperStore ?? DeviceWallpaperStore(),
        _account = accountService.session,
@@ -69,6 +71,7 @@ class AppController extends ChangeNotifier {
   final SettingsRepository settingsRepo;
   final AccountService accountService;
   final SignalingClient signaling;
+  final SecureStorageService secureStorage;
   final DeviceWallpaperStore wallpaperStore;
 
   bool _initialized = false;
@@ -165,7 +168,11 @@ class AppController extends ChangeNotifier {
     _history = await settingsRepo.loadHistory();
     _sessionProfiles = await settingsRepo.loadSessionProfiles();
     _deviceWallpapers = Map.unmodifiable(await wallpaperStore.loadAll());
-    _account = await accountService.initialize();
+    if (!OsmiumConstants.isLanOnlyBuild) {
+      _account = await accountService.initialize();
+    } else {
+      _account = null;
+    }
 
     await _startLanDiscovery();
 
@@ -253,15 +260,19 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     });
 
-    signaling.start(
+    if (!OsmiumConstants.isLanOnlyBuild) {
+      signaling.start(
       deviceId: _identity.deviceId,
       deviceName: _identity.deviceName,
       deviceSecret: _identity.deviceSecret,
       ltoken: accountService.currentLtoken,
-    );
+      );
+    }
 
     _ltokenRefreshTimer?.cancel();
-    _ltokenRefreshTimer = Timer.periodic(const Duration(minutes: 6), (_) {
+    _ltokenRefreshTimer = OsmiumConstants.isLanOnlyBuild
+        ? null
+        : Timer.periodic(const Duration(minutes: 6), (_) {
       if (!accountService.isLoggedIn) return;
       final sess = accountService.session;
       if (sess == null || sess.isLtokenExpiringSoon || !signaling.isAccountAuthenticated) {
@@ -270,7 +281,9 @@ class AppController extends ChangeNotifier {
     });
 
     _foregroundPresenceTimer?.cancel();
-    _foregroundPresenceTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+    _foregroundPresenceTimer = OsmiumConstants.isLanOnlyBuild
+        ? null
+        : Timer.periodic(const Duration(seconds: 25), (_) {
       if (!_appInForeground || !accountService.isLoggedIn) return;
       signaling.ensureAlive();
       if (_activeTabIndex == 0) {
@@ -281,13 +294,36 @@ class AppController extends ChangeNotifier {
     _initialized = true;
     notifyListeners();
 
-    if (accountService.isLoggedIn) {
+    if (!OsmiumConstants.isLanOnlyBuild && accountService.isLoggedIn) {
       unawaited(_restoreAccount());
     } else if (_refreshingDevices) {
       _refreshingDevices = false;
       notifyListeners();
     }
   }
+
+  Future<String> pairLanInvitation(String invitation) async {
+    final pairing = LanPairingClient(storage: secureStorage);
+    final connection = await pairing.pairWithInvite(
+      invitation: invitation,
+      clientDeviceId: _identity.deviceId,
+      clientDeviceName: _identity.deviceName,
+    );
+    try {
+      final response = await connection.channel.receiveJson();
+      if (response['type'] != 'pairing_complete' || response['paired'] != true ||
+          response['deviceId'] != connection.peerDeviceId) {
+        throw const FormatException('电脑端未确认配对完成');
+      }
+      await connection.channel.sendJson({'type': 'pairing_ack', 'v': 1});
+      return connection.peerDeviceName;
+    } finally {
+      await connection.close();
+    }
+  }
+
+  Future<bool> hasLanPairing(String hostDeviceId) =>
+      secureStorage.loadLanPairingKey(hostDeviceId).then((key) => key != null && key.length == 32);
 
   Future<void> _startLanDiscovery() async {
     if (_lanDiscovery != null) return;
@@ -1117,6 +1153,7 @@ final appControllerProvider = ChangeNotifierProvider<AppController>((ref) {
     settingsRepo: ref.read(settingsRepositoryProvider),
     accountService: ref.read(accountServiceProvider),
     signaling: ref.read(signalingClientProvider),
+    secureStorage: ref.read(secureStorageProvider),
     wallpaperStore: ref.read(deviceWallpaperStoreProvider),
   );
 });

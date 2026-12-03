@@ -964,6 +964,12 @@ public sealed partial class SignalingClient : IDisposable
     public void Start(string serverUrl, string deviceId, string deviceName, bool allowRemote, string? ltoken = null,
         LocalPowerProfile? powerProfile = null, bool allowQuickLaunch = false, string? deviceSecret = null)
     {
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            _log.Info("LAN Edition: cloud signaling is disabled; using local discovery only.");
+            return;
+        }
+
         StopInternal(resetState: false);
         _serverUrl = NormalizeServerUrl(serverUrl);
         _deviceId = deviceId;

@@ -320,7 +320,6 @@ public static class Program
                 return 1;
             }
 
-            _ = engine.AccountService.InitializeOnStartupAsync();
 
             while (true)
             {

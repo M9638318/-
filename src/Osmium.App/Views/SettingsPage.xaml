@@ -75,6 +75,19 @@
 
                         <InfoBar x:Name="LangRestartBar" IsOpen="False" Severity="Success" IsClosable="True" />
 
+                        <Border x:Name="LanPairingCard" Style="{StaticResource OsmiumGroupedCardContainerStyle}" Padding="16" Visibility="Collapsed">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="局域网设备配对" FontSize="16" FontWeight="SemiBold" />
+                                <TextBlock Text="生成一次性配对二维码。二维码只在本机显示，3 分钟后失效；手机扫描后，本机还会弹窗要求你确认。" TextWrapping="Wrap" Opacity="0.78" />
+                                <Button x:Name="CreateLanPairingInviteButton" Content="生成配对二维码" Click="CreateLanPairingInvite_Click" HorizontalAlignment="Left" />
+                                <Image x:Name="LanPairingQrImage" Width="220" Height="220" Stretch="Uniform" Visibility="Collapsed" />
+                                <TextBox x:Name="LanPairingInviteText" Header="备用配对文本（可复制）" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="76" />
+                                <TextBlock x:Name="LanPairingInviteStatus" Text="TCP 47992 · 局域网内直连" FontSize="12" Opacity="0.72" />
+                                <TextBlock Text="已配对设备（撤销后，该设备将无法再次连接）" FontSize="13" FontWeight="SemiBold" Margin="0,8,0,0" />
+                                <StackPanel x:Name="LanPairedDevicesPanel" Spacing="6" />
+                            </StackPanel>
+                        </Border>
+
                         <Border Style="{StaticResource OsmiumGroupedCardContainerStyle}">
                             <StackPanel>
                                 <controls:SettingsRowCard x:Name="RowLanguage" IsGrouped="True" Glyph="&#xF834;">

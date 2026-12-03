@@ -262,6 +262,12 @@ class _MeTabState extends ConsumerState<MeTab> {
   }
 
   Future<void> _checkForUpdate() async {
+    if (OsmiumConstants.isLanOnlyBuild) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('纯局域网版本已关闭在线更新检查。')),
+      );
+      return;
+    }
     if (_checkingUpdate) return;
     setState(() => _checkingUpdate = true);
     final bridge = ref.read(platformBridgeProvider);
@@ -1433,26 +1439,29 @@ class _MeTabState extends ConsumerState<MeTab> {
                           scrollBottom,
                         ),
                         children: [
-                          _AccountHeroCard(
-                            app: app,
-                            expanded: _accountMenuExpanded,
-                            avatarBusy: _avatarBusy,
-                            oauthBindBusy: _oauthBindBusy,
-                            errorText: _accountError,
-                            successText: _accountSuccess,
-                            onLogin: _openLogin,
-                            onToggleExpand: _toggleAccountMenu,
-                            onPickAvatar: _pickAndUploadAvatar,
-                            onClearAvatar: _clearAvatar,
-                            onEditNickname: () => _openNicknameDialog(
-                              app.account?.username ?? '',
+                          if (OsmiumConstants.isLanOnlyBuild)
+                            _buildLanEditionCard()
+                          else
+                            _AccountHeroCard(
+                              app: app,
+                              expanded: _accountMenuExpanded,
+                              avatarBusy: _avatarBusy,
+                              oauthBindBusy: _oauthBindBusy,
+                              errorText: _accountError,
+                              successText: _accountSuccess,
+                              onLogin: _openLogin,
+                              onToggleExpand: _toggleAccountMenu,
+                              onPickAvatar: _pickAndUploadAvatar,
+                              onClearAvatar: _clearAvatar,
+                              onEditNickname: () => _openNicknameDialog(
+                                app.account?.username ?? '',
+                              ),
+                              onChangeEmail: _openChangeEmailDialog,
+                              onManageRecoveryEmail: _openRecoveryEmailDialog,
+                              onSetPassword: _openSetPasswordDialog,
+                              onManageLoginKeys: _openLoginKeysDialog,
+                              onTapOAuthBinding: _handleOAuthBindingTap,
                             ),
-                            onChangeEmail: _openChangeEmailDialog,
-                            onManageRecoveryEmail: _openRecoveryEmailDialog,
-                            onSetPassword: _openSetPasswordDialog,
-                            onManageLoginKeys: _openLoginKeysDialog,
-                            onTapOAuthBinding: _handleOAuthBindingTap,
-                          ),
                           const OsmiumSectionHeader('本机'),
                           OsmiumSurfaceCard(
                             child: Column(
@@ -1832,7 +1841,9 @@ class _MeTabState extends ConsumerState<MeTab> {
                           const OsmiumSectionHeader('关于'),
                           OsmiumSurfaceCard(
                             child: MiuixArrowPreference(
-                              title: '检查更新',
+                              title: OsmiumConstants.isLanOnlyBuild
+                                  ? '在线更新已关闭'
+                                  : '检查更新',
                               startAction: const OsmiumPrefIcon(
                                 Icons.system_update_alt_rounded,
                               ),
@@ -1845,7 +1856,9 @@ class _MeTabState extends ConsumerState<MeTab> {
                                     ),
                                   ),
                               ],
-                              onClick: _checkingUpdate ? null : _checkForUpdate,
+                              onClick: (_checkingUpdate || OsmiumConstants.isLanOnlyBuild)
+                                  ? null
+                                  : _checkForUpdate,
                             ),
                           ),
                           if (app.isLoggedIn) ...[
@@ -1914,6 +1927,49 @@ class _MeTabState extends ConsumerState<MeTab> {
           ],
         );
       },
+    );
+  }
+
+
+  Widget _buildLanEditionCard() {
+    final colors = MiuixTheme.of(context).colors;
+    return OsmiumSurfaceCard(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.lan_rounded, size: 28, color: colors.primary),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Osmium LAN Edition',
+                    style: TextStyle(
+                      fontFamily: OsmiumTheme.fontFamily,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: colors.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '此版本不使用账号登录、云信令或在线更新。局域网设备发现已启用；本地安全配对与远程媒体会话尚未接通。',
+                    style: TextStyle(
+                      fontFamily: OsmiumTheme.fontFamily,
+                      fontSize: 13,
+                      height: 1.5,
+                      color: colors.onSurfaceVariantSummary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

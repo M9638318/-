@@ -12,3 +12,10 @@
 - 要让后续版本能覆盖更新前一版 APK，必须使用同一份永久 keystore，并配置仓库 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`。
 - Windows EXE 当前未自动进行商业代码签名，Windows 可能显示未知发布者提示。
 - 这版已经加入局域网设备自动发现，但尚未完成离线配对和不依赖云端的远程会话建立；不要把当前 APK / EXE 当作已经完成的纯离线串流版。
+
+
+## Android 旧设备兼容说明（第二阶段）
+
+- APK 最低系统版本：Android 7.0（API 24）。Android 6.0（API 23）及更低版本不属于当前 Flutter 工具链支持范围。
+- APK 包含 `armeabi-v7a`、`arm64-v8a`、`x86_64` 三种 ABI。
+- Android 7.x 暂无 AAudio；本阶段会禁用原生 AAudio 播放/麦克风入口，避免应用因缺失 `libaaudio.so` 无法加载。Android 8.0+ 使用 AAudio。详见 `LAN-EDITION-PHASE2-CN.md`。

@@ -25,13 +25,14 @@ android {
 
     defaultConfig {
         applicationId = "com.osmium.osmium_mobile"
-        minSdk = 26
+        // Flutter 3.47+ supports Android API 24 and newer (Android 7.0+).
+        minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
         }
 
         externalNativeBuild {

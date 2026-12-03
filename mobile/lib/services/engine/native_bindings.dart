@@ -153,6 +153,20 @@ class NativeBindings {
           )
         >('OsmiumMobile_CreateTransport');
 
+    createLanTransport = _lib
+        .lookupFunction<
+          Int32 Function(
+            Pointer<Pointer<Void>>,
+            Pointer<Utf8>,
+            Int32,
+          ),
+          int Function(
+            Pointer<Pointer<Void>>,
+            Pointer<Utf8>,
+            int,
+          )
+        >('OsmiumMobile_CreateLanTransport');
+
     connectPeerP2P = _lib
         .lookupFunction<
           Int32 Function(
@@ -449,6 +463,12 @@ class NativeBindings {
     int,
   )
   createTransport;
+  late final int Function(
+    Pointer<Pointer<Void>>,
+    Pointer<Utf8>,
+    int,
+  )
+  createLanTransport;
   late final int Function(
     Pointer<Void>,
     Pointer<Uint8>,

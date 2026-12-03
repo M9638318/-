@@ -4,6 +4,9 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
+using QRCoder;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Osmium.Core.Models;
@@ -30,6 +33,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        LanPairingCard.Visibility = OsmiumEditionMode.IsLanOnly ? Visibility.Visible : Visibility.Collapsed;
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
         LocalizationService.LanguageChanged += () => DispatcherQueue.TryEnqueue(() =>
@@ -52,6 +56,40 @@ public sealed partial class SettingsPage : Page
 
         App.Engine.Coordinator.HostSessionStarted += _ => DispatcherQueue.TryEnqueue(ApplyHostSecurityLockState);
         App.Engine.Coordinator.HostSessionEnded += _ => DispatcherQueue.TryEnqueue(ApplyHostSecurityLockState);
+    }
+
+    private async void CreateLanPairingInvite_Click(object sender, RoutedEventArgs e)
+    {
+        if (!OsmiumEditionMode.IsLanOnly) return;
+        CreateLanPairingInviteButton.IsEnabled = false;
+        try
+        {
+            string invite = App.Engine.CreateLanPairingInvite();
+            LanPairingInviteText.Text = invite;
+            using var generator = new QRCodeGenerator();
+            using var data = generator.CreateQrCode(invite, QRCodeGenerator.ECCLevel.Q);
+            var png = new PngByteQRCode(data).GetGraphic(8);
+            using var stream = new InMemoryRandomAccessStream();
+            using var writer = new DataWriter(stream);
+            writer.WriteBytes(png);
+            await writer.StoreAsync();
+            await writer.FlushAsync();
+            writer.DetachStream();
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            LanPairingQrImage.Source = bitmap;
+            LanPairingQrImage.Visibility = Visibility.Visible;
+            LanPairingInviteStatus.Text = "二维码已生成，有效期 3 分钟。扫描后请在电脑上点击“允许配对”。";
+        }
+        catch (Exception ex)
+        {
+            LanPairingInviteStatus.Text = "生成失败：" + ex.Message;
+        }
+        finally
+        {
+            CreateLanPairingInviteButton.IsEnabled = true;
+        }
     }
 
     private void OnAccountSessionChanged()
@@ -89,6 +127,8 @@ public sealed partial class SettingsPage : Page
         App.Engine.AccountService.SameAccountDevicesChanged += OnSameAccountDevicesChanged;
         SystemServiceHelper.StatusChanged -= OnSystemServiceStatusChanged;
         SystemServiceHelper.StatusChanged += OnSystemServiceStatusChanged;
+        App.Engine.LanPairing.DevicePaired -= OnLanDevicePaired;
+        App.Engine.LanPairing.DevicePaired += OnLanDevicePaired;
 
         _loading = true;
         ApplyLocalization();
@@ -100,6 +140,7 @@ public sealed partial class SettingsPage : Page
 
         ApplyTabSelectionImmediate(_currentTabIndex);
         ApplyHostSecurityLockState();
+        ReloadLanPairedDevices();
         if (App.IsPendingLanguageRestart)
         {
             LangRestartBar.Severity = InfoBarSeverity.Informational;
@@ -120,6 +161,68 @@ public sealed partial class SettingsPage : Page
         App.Engine.AccountService.SessionChanged -= OnAccountSessionChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnSameAccountDevicesChanged;
         SystemServiceHelper.StatusChanged -= OnSystemServiceStatusChanged;
+        App.Engine.LanPairing.DevicePaired -= OnLanDevicePaired;
+    }
+
+    private void OnLanDevicePaired(string _)
+        => DispatcherQueue.TryEnqueue(ReloadLanPairedDevices);
+
+    private void ReloadLanPairedDevices()
+    {
+        if (LanPairedDevicesPanel == null) return;
+        LanPairedDevicesPanel.Children.Clear();
+        var ids = App.Engine.LanPairing.GetPairedDeviceIds();
+        if (ids.Count == 0)
+        {
+            LanPairedDevicesPanel.Children.Add(new TextBlock
+            {
+                Text = "暂无已配对设备",
+                Opacity = 0.65,
+                FontSize = 12
+            });
+            return;
+        }
+
+        foreach (string deviceId in ids)
+        {
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var idText = new TextBlock
+            {
+                Text = deviceId,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var revoke = new Button
+            {
+                Content = "撤销授权",
+                Tag = deviceId,
+                Padding = new Thickness(10, 4, 10, 4)
+            };
+            revoke.Click += RevokeLanDevice_Click;
+            Grid.SetColumn(revoke, 1);
+            row.Children.Add(idText);
+            row.Children.Add(revoke);
+            LanPairedDevicesPanel.Children.Add(row);
+        }
+    }
+
+    private async void RevokeLanDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string deviceId }) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "撤销局域网设备授权？",
+            Content = $"设备 {deviceId} 将无法再连接此电脑。需要重新扫描新的配对二维码并在电脑上批准。",
+            PrimaryButtonText = "撤销授权",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        App.Engine.LanPairing.RemovePairedDevice(deviceId);
+        ReloadLanPairedDevices();
     }
 
     private void ApplyHostSecurityLockState()
@@ -1054,12 +1157,24 @@ public sealed partial class SettingsPage : Page
     }
 
     private void AboutRepoOsmiumLink_Click(object sender, RoutedEventArgs e)
-        => OpenExternalUrl("https://github.com/OsmiumRemote/Osmium");
+    {
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            AboutUpdateStatusText.Text = "纯局域网版本不会打开外部网站。";
+            return;
+        }
+        OpenExternalUrl("https://github.com/OsmiumRemote/Osmium");
+    }
 
     private async void BtnAboutCheckUpdate_Click(object sender, RoutedEventArgs e)
     {
         var app = App.CurrentApp;
         if (app == null) return;
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            AboutUpdateStatusText.Text = "纯局域网版本已关闭在线更新检查。";
+            return;
+        }
 
         BtnAboutCheckUpdate.IsEnabled = false;
         AboutUpdateStatusText.Text = LocalizationService.GetString("About_CheckingUpdate");
@@ -1083,7 +1198,14 @@ public sealed partial class SettingsPage : Page
     }
 
     private void AboutRepoWebLink_Click(object sender, RoutedEventArgs e)
-        => OpenExternalUrl("https://github.com/OsmiumRemote/OsmiumWeb");
+    {
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            AboutUpdateStatusText.Text = "纯局域网版本不会打开外部网站。";
+            return;
+        }
+        OpenExternalUrl("https://github.com/OsmiumRemote/OsmiumWeb");
+    }
 
     private static void OpenExternalUrl(string url)
     {

@@ -226,7 +226,8 @@ namespace osmium::mobile
     bool MobileTransport::InitializeAndProbeStun(
         const char* stunHost,
         uint16_t stunPort,
-        std::string& outCandidatesJson)
+        std::string& outCandidatesJson,
+        bool probeStun)
     {
         m_Sock4 = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (m_Sock4 < 0)
@@ -350,245 +351,262 @@ namespace osmium::mobile
         //         avoiding 580ms timeout if primary only speaks RFC 5389 on port 3478).
         // Wave 1: if primary hasn't replied in 160ms, race all fallback STUN servers in parallel.
         // Wave 2: one final parallel retry capped at 950ms total.
-        struct StunTarget
+        if (probeStun)
         {
-            std::string host;
-            uint16_t port;
-            bool tryBothFormats;
-            sockaddr_in addr4{};
-            bool resolved = false;
-            int sendSeq = -1;
-        };
-        std::vector<StunTarget> stunTargets;
-        if (stunHost && *stunHost && stunPort > 0)
-        {
-            stunTargets.push_back({stunHost, stunPort, stunPort != 19302});
-        }
-        stunTargets.push_back({"stun.miwifi.com", 3478, false});
-        stunTargets.push_back({"stun.qq.com", 3478, false});
-        stunTargets.push_back({"stun.l.google.com", 19302, false});
-
-        uint64_t reqId = NowMicros();
-        uint8_t osmReq[16]{};
-        std::memcpy(osmReq, proto::kMagic, 4);
-        osmReq[4] = 1;
-        osmReq[5] = static_cast<uint8_t>(proto::WireMsgType::StunReq);
-        std::memcpy(osmReq + 8, &reqId, 8);
-
-        uint8_t rfcReq[20]{};
-        rfcReq[0] = 0x00; rfcReq[1] = 0x01; // Binding Request
-        rfcReq[4] = 0x21; rfcReq[5] = 0x12; rfcReq[6] = 0xA4; rfcReq[7] = 0x42; // Magic Cookie
-        RandomBytes(rfcReq + 8, 12);
-
-        int nextSendSeq = 0;
-        std::vector<natpunch::StunObservation> natObs;
-        uint16_t srflxPort = 0;
-        auto sendStunTo = [&](StunTarget& target)
-        {
-            if (!target.resolved) return;
-            if (target.sendSeq < 0) target.sendSeq = nextSendSeq++;
-            sockaddr_storage stunSs{};
-            std::memcpy(&stunSs, &target.addr4, sizeof(sockaddr_in));
-            RawSendTo(m_Sock4, stunSs, sizeof(sockaddr_in), rfcReq, sizeof(rfcReq));
-            if (target.tryBothFormats)
+            struct StunTarget
             {
-                RawSendTo(m_Sock4, stunSs, sizeof(sockaddr_in), osmReq, sizeof(osmReq));
+                std::string host;
+                uint16_t port;
+                bool tryBothFormats;
+                sockaddr_in addr4{};
+                bool resolved = false;
+                int sendSeq = -1;
+            };
+            std::vector<StunTarget> stunTargets;
+            if (stunHost && *stunHost && stunPort > 0)
+            {
+                stunTargets.push_back({stunHost, stunPort, stunPort != 19302});
             }
-        };
+            stunTargets.push_back({"stun.miwifi.com", 3478, false});
+            stunTargets.push_back({"stun.qq.com", 3478, false});
+            stunTargets.push_back({"stun.l.google.com", 19302, false});
 
-        bool stunResolved = false;
-        auto waitStunReply = [&](uint64_t waitDeadlineMs, size_t wantObs = 1)
-        {
-            while (natObs.size() < wantObs)
+            uint64_t reqId = NowMicros();
+            uint8_t osmReq[16]{};
+            std::memcpy(osmReq, proto::kMagic, 4);
+            osmReq[4] = 1;
+            osmReq[5] = static_cast<uint8_t>(proto::WireMsgType::StunReq);
+            std::memcpy(osmReq + 8, &reqId, 8);
+
+            uint8_t rfcReq[20]{};
+            rfcReq[0] = 0x00; rfcReq[1] = 0x01; // Binding Request
+            rfcReq[4] = 0x21; rfcReq[5] = 0x12; rfcReq[6] = 0xA4; rfcReq[7] = 0x42; // Magic Cookie
+            RandomBytes(rfcReq + 8, 12);
+
+            int nextSendSeq = 0;
+            std::vector<natpunch::StunObservation> natObs;
+            uint16_t srflxPort = 0;
+            auto sendStunTo = [&](StunTarget& target)
             {
-                if (wantObs > 1 && natObs.size() >= 2 &&
-                    natpunch::ClassifyNat(natObs).kind == natpunch::NatKind::Cone)
-                    break;
-                uint64_t nowMs = NowMillis();
-                if (nowMs >= waitDeadlineMs) break;
-                int remMs = static_cast<int>(waitDeadlineMs - nowMs);
-                if (remMs <= 0) break;
-                pollfd pfd{m_Sock4, POLLIN, 0};
-                if (::poll(&pfd, 1, remMs) <= 0) break;
-
-                uint8_t resp[256]{};
-                sockaddr_in from{};
-                socklen_t fromLen = sizeof(from);
-                ssize_t n = ::recvfrom(m_Sock4, resp, sizeof(resp), 0,
-                                       reinterpret_cast<sockaddr*>(&from), &fromLen);
-                if (n <= 0) continue;
-
-                uint16_t mappedPort = 0;
-                uint8_t mappedIp[4]{};
-
-                if (n >= 24 && std::memcmp(resp, proto::kMagic, 4) == 0 &&
-                    resp[5] == static_cast<uint8_t>(proto::WireMsgType::StunResp) &&
-                    std::memcmp(resp + 8, &reqId, 8) == 0)
+                if (!target.resolved) return;
+                if (target.sendSeq < 0) target.sendSeq = nextSendSeq++;
+                sockaddr_storage stunSs{};
+                std::memcpy(&stunSs, &target.addr4, sizeof(sockaddr_in));
+                RawSendTo(m_Sock4, stunSs, sizeof(sockaddr_in), rfcReq, sizeof(rfcReq));
+                if (target.tryBothFormats)
                 {
-                    mappedPort = ReadBE16(resp + 20);
-                    std::memcpy(mappedIp, resp + 16, 4);
+                    RawSendTo(m_Sock4, stunSs, sizeof(sockaddr_in), osmReq, sizeof(osmReq));
                 }
-                else if (n >= 20 && resp[0] == 0x01 && resp[1] == 0x01 &&
-                         resp[4] == 0x21 && resp[5] == 0x12 && resp[6] == 0xA4 && resp[7] == 0x42 &&
-                         std::memcmp(resp + 8, rfcReq + 8, 12) == 0)
-                {
-                    uint16_t attrTotal = ReadBE16(resp + 2);
-                    int pos = 20;
-                    int limit = std::min(static_cast<int>(n), 20 + static_cast<int>(attrTotal));
-                    while (pos + 4 <= limit)
-                    {
-                        uint16_t attrType = ReadBE16(resp + pos);
-                        uint16_t attrLen = ReadBE16(resp + pos + 2);
-                        const uint8_t* val = resp + pos + 4;
-                        if (pos + 4 + attrLen > limit) break;
-                        if (attrType == 0x0020 && attrLen >= 8 && val[1] == 0x01)
-                        {
-                            mappedPort = static_cast<uint16_t>(ReadBE16(val + 2) ^ 0x2112U);
-                            mappedIp[0] = val[4] ^ 0x21;
-                            mappedIp[1] = val[5] ^ 0x12;
-                            mappedIp[2] = val[6] ^ 0xA4;
-                            mappedIp[3] = val[7] ^ 0x42;
-                            break;
-                        }
-                        if (attrType == 0x0001 && attrLen >= 8 && val[1] == 0x01 && mappedPort == 0)
-                        {
-                            mappedPort = ReadBE16(val + 2);
-                            std::memcpy(mappedIp, val + 4, 4);
-                        }
-                        pos += 4 + ((attrLen + 3) & ~3);
-                    }
-                }
+            };
 
-                if (mappedPort > 0)
+            bool stunResolved = false;
+            auto waitStunReply = [&](uint64_t waitDeadlineMs, size_t wantObs = 1)
+            {
+                while (natObs.size() < wantObs)
                 {
-                    sockaddr_in mapped4{};
-                    mapped4.sin_family = AF_INET;
-                    std::memcpy(&mapped4.sin_addr, mappedIp, 4);
-                    mapped4.sin_port = htons(mappedPort);
+                    if (wantObs > 1 && natObs.size() >= 2 &&
+                        natpunch::ClassifyNat(natObs).kind == natpunch::NatKind::Cone)
+                        break;
+                    uint64_t nowMs = NowMillis();
+                    if (nowMs >= waitDeadlineMs) break;
+                    int remMs = static_cast<int>(waitDeadlineMs - nowMs);
+                    if (remMs <= 0) break;
+                    pollfd pfd{m_Sock4, POLLIN, 0};
+                    if (::poll(&pfd, 1, remMs) <= 0) break;
 
-                    natpunch::StunObservation ob;
-                    ob.serverIp = ntohl(from.sin_addr.s_addr);
-                    ob.serverPort = ntohs(from.sin_port);
-                    ob.mappedIp = ntohl(mapped4.sin_addr.s_addr);
-                    ob.mappedPort = mappedPort;
-                    bool seenServer = false;
-                    for (const auto& prev : natObs)
+                    uint8_t resp[256]{};
+                    sockaddr_in from{};
+                    socklen_t fromLen = sizeof(from);
+                    ssize_t n = ::recvfrom(m_Sock4, resp, sizeof(resp), 0,
+                                           reinterpret_cast<sockaddr*>(&from), &fromLen);
+                    if (n <= 0) continue;
+
+                    uint16_t mappedPort = 0;
+                    uint8_t mappedIp[4]{};
+
+                    if (n >= 24 && std::memcmp(resp, proto::kMagic, 4) == 0 &&
+                        resp[5] == static_cast<uint8_t>(proto::WireMsgType::StunResp) &&
+                        std::memcmp(resp + 8, &reqId, 8) == 0)
                     {
-                        seenServer |= prev.serverIp == ob.serverIp && prev.serverPort == ob.serverPort;
+                        mappedPort = ReadBE16(resp + 20);
+                        std::memcpy(mappedIp, resp + 16, 4);
                     }
-                    if (!seenServer)
+                    else if (n >= 20 && resp[0] == 0x01 && resp[1] == 0x01 &&
+                             resp[4] == 0x21 && resp[5] == 0x12 && resp[6] == 0xA4 && resp[7] == 0x42 &&
+                             std::memcmp(resp + 8, rfcReq + 8, 12) == 0)
                     {
-                        for (const auto& t : stunTargets)
+                        uint16_t attrTotal = ReadBE16(resp + 2);
+                        int pos = 20;
+                        int limit = std::min(static_cast<int>(n), 20 + static_cast<int>(attrTotal));
+                        while (pos + 4 <= limit)
                         {
-                            if (t.resolved && t.addr4.sin_addr.s_addr == from.sin_addr.s_addr &&
-                                t.addr4.sin_port == from.sin_port)
+                            uint16_t attrType = ReadBE16(resp + pos);
+                            uint16_t attrLen = ReadBE16(resp + pos + 2);
+                            const uint8_t* val = resp + pos + 4;
+                            if (pos + 4 + attrLen > limit) break;
+                            if (attrType == 0x0020 && attrLen >= 8 && val[1] == 0x01)
                             {
-                                ob.sendSeq = t.sendSeq;
+                                mappedPort = static_cast<uint16_t>(ReadBE16(val + 2) ^ 0x2112U);
+                                mappedIp[0] = val[4] ^ 0x21;
+                                mappedIp[1] = val[5] ^ 0x12;
+                                mappedIp[2] = val[6] ^ 0xA4;
+                                mappedIp[3] = val[7] ^ 0x42;
                                 break;
                             }
+                            if (attrType == 0x0001 && attrLen >= 8 && val[1] == 0x01 && mappedPort == 0)
+                            {
+                                mappedPort = ReadBE16(val + 2);
+                                std::memcpy(mappedIp, val + 4, 4);
+                            }
+                            pos += 4 + ((attrLen + 3) & ~3);
                         }
-                        natObs.push_back(ob);
                     }
-                    if (stunResolved) continue;
-                    srflxPort = mappedPort;
-                    if (natpunch::IsValidStunMappedIPv4(ntohl(mapped4.sin_addr.s_addr)))
+
+                    if (mappedPort > 0)
                     {
-                        CandidateEndpoint srflx;
-                        std::memcpy(&srflx.addr, &mapped4, sizeof(sockaddr_in));
-                        srflx.addrLen = sizeof(sockaddr_in);
-                        srflx.type = "srflx";
-                        srflx.tier = 3;
-                        bool dup = false;
-                        for (const auto& c : candidates)
+                        sockaddr_in mapped4{};
+                        mapped4.sin_family = AF_INET;
+                        std::memcpy(&mapped4.sin_addr, mappedIp, 4);
+                        mapped4.sin_port = htons(mappedPort);
+
+                        natpunch::StunObservation ob;
+                        ob.serverIp = ntohl(from.sin_addr.s_addr);
+                        ob.serverPort = ntohs(from.sin_port);
+                        ob.mappedIp = ntohl(mapped4.sin_addr.s_addr);
+                        ob.mappedPort = mappedPort;
+                        bool seenServer = false;
+                        for (const auto& prev : natObs)
                         {
-                            if (IsSameAddr(c.addr, srflx.addr)) { dup = true; break; }
+                            seenServer |= prev.serverIp == ob.serverIp && prev.serverPort == ob.serverPort;
                         }
-                        if (!dup) candidates.push_back(srflx);
-                    }
-                    m_StunKeepaliveAddr = from;
-                    m_HasStunKeepaliveAddr = true;
-                    stunResolved = true;
-                }
-            }
-        };
-
-        const uint64_t totalStunDeadline = NowMillis() + 950ULL;
-        if (!stunTargets.empty() && ResolveIPv4(stunTargets[0].host.c_str(), stunTargets[0].port, stunTargets[0].addr4))
-        {
-            stunTargets[0].resolved = true;
-            m_StunKeepaliveAddr = stunTargets[0].addr4;
-            m_HasStunKeepaliveAddr = true;
-            sendStunTo(stunTargets[0]);
-            waitStunReply(std::min<uint64_t>(NowMillis() + 160ULL, totalStunDeadline));
-        }
-
-        if (!stunResolved && NowMillis() < totalStunDeadline)
-        {
-            for (size_t i = 0; i < stunTargets.size(); ++i)
-            {
-                if (NowMillis() >= totalStunDeadline) break;
-                if (!stunTargets[i].resolved &&
-                    ResolveIPv4(stunTargets[i].host.c_str(), stunTargets[i].port, stunTargets[i].addr4))
-                {
-                    stunTargets[i].resolved = true;
-                    if (!m_HasStunKeepaliveAddr)
-                    {
-                        m_StunKeepaliveAddr = stunTargets[i].addr4;
+                        if (!seenServer)
+                        {
+                            for (const auto& t : stunTargets)
+                            {
+                                if (t.resolved && t.addr4.sin_addr.s_addr == from.sin_addr.s_addr &&
+                                    t.addr4.sin_port == from.sin_port)
+                                {
+                                    ob.sendSeq = t.sendSeq;
+                                    break;
+                                }
+                            }
+                            natObs.push_back(ob);
+                        }
+                        if (stunResolved) continue;
+                        srflxPort = mappedPort;
+                        if (natpunch::IsValidStunMappedIPv4(ntohl(mapped4.sin_addr.s_addr)))
+                        {
+                            CandidateEndpoint srflx;
+                            std::memcpy(&srflx.addr, &mapped4, sizeof(sockaddr_in));
+                            srflx.addrLen = sizeof(sockaddr_in);
+                            srflx.type = "srflx";
+                            srflx.tier = 3;
+                            bool dup = false;
+                            for (const auto& c : candidates)
+                            {
+                                if (IsSameAddr(c.addr, srflx.addr)) { dup = true; break; }
+                            }
+                            if (!dup) candidates.push_back(srflx);
+                        }
+                        m_StunKeepaliveAddr = from;
                         m_HasStunKeepaliveAddr = true;
+                        stunResolved = true;
                     }
                 }
-                sendStunTo(stunTargets[i]);
-            }
-            waitStunReply(std::min<uint64_t>(NowMillis() + 340ULL, totalStunDeadline));
-        }
+            };
 
-        if (!stunResolved && NowMillis() < totalStunDeadline)
-        {
-            for (auto& target : stunTargets)
+            const uint64_t totalStunDeadline = NowMillis() + 950ULL;
+            if (!stunTargets.empty() && ResolveIPv4(stunTargets[0].host.c_str(), stunTargets[0].port, stunTargets[0].addr4))
             {
-                sendStunTo(target);
+                stunTargets[0].resolved = true;
+                m_StunKeepaliveAddr = stunTargets[0].addr4;
+                m_HasStunKeepaliveAddr = true;
+                sendStunTo(stunTargets[0]);
+                waitStunReply(std::min<uint64_t>(NowMillis() + 160ULL, totalStunDeadline));
             }
-            waitStunReply(totalStunDeadline);
-        }
 
-        // NAT type: compare the mappings that different STUN servers see for this socket.
-        if (stunResolved)
-        {
-            const uint64_t probeDeadline = NowMillis() + 250ULL;
-            for (auto& t : stunTargets)
+            if (!stunResolved && NowMillis() < totalStunDeadline)
             {
-                if (NowMillis() >= probeDeadline) break;
-                bool answered = false;
-                for (const auto& ob : natObs)
+                for (size_t i = 0; i < stunTargets.size(); ++i)
                 {
-                    answered |= t.resolved && ob.serverIp == ntohl(t.addr4.sin_addr.s_addr) &&
-                        ob.serverPort == t.port;
+                    if (NowMillis() >= totalStunDeadline) break;
+                    if (!stunTargets[i].resolved &&
+                        ResolveIPv4(stunTargets[i].host.c_str(), stunTargets[i].port, stunTargets[i].addr4))
+                    {
+                        stunTargets[i].resolved = true;
+                        if (!m_HasStunKeepaliveAddr)
+                        {
+                            m_StunKeepaliveAddr = stunTargets[i].addr4;
+                            m_HasStunKeepaliveAddr = true;
+                        }
+                    }
+                    sendStunTo(stunTargets[i]);
                 }
-                if (answered) continue;
-                if (!t.resolved) t.resolved = ResolveIPv4(t.host.c_str(), t.port, t.addr4);
-                sendStunTo(t);
+                waitStunReply(std::min<uint64_t>(NowMillis() + 340ULL, totalStunDeadline));
             }
-            waitStunReply(probeDeadline, 3);
 
-            m_LocalNat = natpunch::ClassifyNat(natObs);
-            const std::string natType = natpunch::EncodeNatType(m_LocalNat);
-            const uint16_t natPort = natpunch::NatCandidatePort(natObs, srflxPort);
-            if (!natType.empty() && natPort != 0 &&
-                natpunch::ClassifyIPv4(m_LocalNat.publicIp) == natpunch::IPv4Class::Public)
+            if (!stunResolved && NowMillis() < totalStunDeadline)
             {
-                sockaddr_in nat4{};
-                nat4.sin_family = AF_INET;
-                nat4.sin_addr.s_addr = htonl(m_LocalNat.publicIp);
-                nat4.sin_port = htons(natPort);
-                CandidateEndpoint natCand;
-                std::memcpy(&natCand.addr, &nat4, sizeof(sockaddr_in));
-                natCand.addrLen = sizeof(sockaddr_in);
-                natCand.type = natType;
-                natCand.tier = 3;
-                candidates.push_back(natCand);
+                for (auto& target : stunTargets)
+                {
+                    sendStunTo(target);
+                }
+                waitStunReply(totalStunDeadline);
             }
-            LOGI("NAT type %s (delta=%d, base=%u, %zu STUN servers answered)",
-                 natpunch::NatKindName(m_LocalNat.kind), m_LocalNat.delta, m_LocalNat.basePort, natObs.size());
+
+            // NAT type: compare the mappings that different STUN servers see for this socket.
+            if (stunResolved)
+            {
+                const uint64_t probeDeadline = NowMillis() + 250ULL;
+                for (auto& t : stunTargets)
+                {
+                    if (NowMillis() >= probeDeadline) break;
+                    bool answered = false;
+                    for (const auto& ob : natObs)
+                    {
+                        answered |= t.resolved && ob.serverIp == ntohl(t.addr4.sin_addr.s_addr) &&
+                            ob.serverPort == t.port;
+                    }
+                    if (answered) continue;
+                    if (!t.resolved) t.resolved = ResolveIPv4(t.host.c_str(), t.port, t.addr4);
+                    sendStunTo(t);
+                }
+                waitStunReply(probeDeadline, 3);
+
+                m_LocalNat = natpunch::ClassifyNat(natObs);
+                const std::string natType = natpunch::EncodeNatType(m_LocalNat);
+                const uint16_t natPort = natpunch::NatCandidatePort(natObs, srflxPort);
+                if (!natType.empty() && natPort != 0 &&
+                    natpunch::ClassifyIPv4(m_LocalNat.publicIp) == natpunch::IPv4Class::Public)
+                {
+                    sockaddr_in nat4{};
+                    nat4.sin_family = AF_INET;
+                    nat4.sin_addr.s_addr = htonl(m_LocalNat.publicIp);
+                    nat4.sin_port = htons(natPort);
+                    CandidateEndpoint natCand;
+                    std::memcpy(&natCand.addr, &nat4, sizeof(sockaddr_in));
+                    natCand.addrLen = sizeof(sockaddr_in);
+                    natCand.type = natType;
+                    natCand.tier = 3;
+                    candidates.push_back(natCand);
+                }
+                LOGI("NAT type %s (delta=%d, base=%u, %zu STUN servers answered)",
+                     natpunch::NatKindName(m_LocalNat.kind), m_LocalNat.delta, m_LocalNat.basePort, natObs.size());
+            }
+        }
+
+        // LAN-only transports publish only private IPv4 interface candidates.
+        // Never expose public IPv6, VPN/mesh, STUN-derived or WAN candidates in
+        // this mode; the loopback entry below is for same-process diagnostics.
+        if (!probeStun)
+        {
+            candidates.erase(
+                std::remove_if(candidates.begin(), candidates.end(), [](const CandidateEndpoint& candidate)
+                {
+                    if (candidate.addr.ss_family != AF_INET) return true;
+                    return candidate.type != "lan4";
+                }),
+                candidates.end());
         }
 
         // Windows always advertises a loopback candidate so same-machine /

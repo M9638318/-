@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.AppLifecycle;
 using Osmium.App.Services;
 using Osmium.App.Views;
@@ -55,6 +56,7 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += OnAppUnhandledException;
         Engine = new EngineService();
+        Engine.LanPairing.PairingApprovalRequested += ConfirmLanPairingAsync;
         try
         {
             Engine.Initialize();
@@ -83,6 +85,36 @@ public partial class App : Application
         }
     }
 
+    private Task<bool> ConfirmLanPairingAsync(Osmium.Core.Network.LanPairingRequest request)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = MainWindowInstance?.DispatcherQueue;
+        if (queue == null || MainWindowInstance?.Content is not FrameworkElement root)
+        {
+            tcs.TrySetResult(false);
+            return tcs.Task;
+        }
+
+        queue.TryEnqueue(async () =>
+        {
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root.XamlRoot,
+                    Title = "新的局域网设备配对请求",
+                    Content = $"设备：{request.DeviceName}\n设备 ID：{request.DeviceId}\n来源：{request.Address}\n\n只有在你确认这是自己的设备时才允许配对。配对密钥会保存在本机受 Windows DPAPI 保护的存储中。",
+                    PrimaryButtonText = "允许配对",
+                    CloseButtonText = "拒绝",
+                    DefaultButton = ContentDialogButton.Close
+                };
+                tcs.TrySetResult(await dialog.ShowAsync() == ContentDialogResult.Primary);
+            }
+            catch { tcs.TrySetResult(false); }
+        });
+        return tcs.Task;
+    }
+
     private void App_Activated(object? sender, AppActivationArguments e)
     {
         MainWindowInstance?.DispatcherQueue?.TryEnqueue(() =>
@@ -98,7 +130,6 @@ public partial class App : Application
         Engine.Coordinator.LaunchRemoteSessionAsync = LaunchRemoteSessionWindowAsync;
         Engine.Coordinator.SolveRemoteCaptchaAsync = SolveRemoteCaptchaOnUiAsync;
         Engine.Coordinator.RemoteSessionStateChanged += OnRemoteSessionStateChanged;
-        _ = Engine.AccountService.InitializeOnStartupAsync();
         MainWindowInstance.Activated += (_, _) => TryShowUpdateAnnouncement();
         MainWindowInstance.Closed += (_, _) =>
         {

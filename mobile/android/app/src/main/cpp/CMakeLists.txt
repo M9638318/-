@@ -53,7 +53,7 @@ target_link_libraries(osmium_mobile_engine PRIVATE
     opus
     mbedcrypto
     mediandk
-    aaudio
     android
     log
+    dl
 )

@@ -22,6 +22,7 @@ public partial class App
 
     private async Task CheckForUpdateAsync()
     {
+        if (OsmiumEditionMode.IsLanOnly) return;
         if (_checkingForUpdate || _updateLifetime.IsCancellationRequested) return;
         _checkingForUpdate = true;
         try
@@ -78,6 +79,7 @@ public partial class App
 
     internal async Task<ManualUpdateResult> CheckForUpdateManuallyAsync()
     {
+        if (OsmiumEditionMode.IsLanOnly) return ManualUpdateResult.Failed;
         if (_updateLifetime.IsCancellationRequested) return ManualUpdateResult.Failed;
         try
         {

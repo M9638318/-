@@ -49,7 +49,8 @@ namespace osmium
         bool InitializeAndProbeStun(
             const char* stunHost,
             uint16_t stunPort,
-            std::string& outCandidatesJson);
+            std::string& outCandidatesJson,
+            bool probeStun = true);
 
         bool ConnectPeer(
             const uint8_t sessionToken[16],

@@ -3,11 +3,14 @@ import 'package:flutter/services.dart';
 class OsmiumConstants {
   OsmiumConstants._();
 
+  static const bool isLanOnlyBuild = true;
+  static const String editionName = 'Osmium LAN Edition';
+  static const int lanPairingPort = 47992;
   static const String defaultSignalingUrl = 'wss://osmium.fufu.skin';
   static const String defaultApiBaseUrl = 'https://osmium.fufu.skin';
-  static const String protocolVersion = '1.1.2';
+  static const String protocolVersion = '1.1.3';
   static const String minimumSupportedVersion = '1.1.1';
-  static const String userAgent = 'Osmium-Mobile/1.1.2';
+  static const String userAgent = 'Osmium-Mobile/1.1.3';
 
   static bool isVersionSupported(String? raw) {
     if (raw == null) return false;

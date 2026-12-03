@@ -247,6 +247,12 @@ OSMIUM_API int32_t Osmium_CreateTransport(
     char* outLocalCandidatesJson,
     int32_t jsonBufLen);
 
+// Creates a UDP transport from local interface candidates only; does not query STUN/DNS.
+OSMIUM_API int32_t Osmium_CreateLanTransport(
+    void** outTransport,
+    char* outLocalCandidatesJson,
+    int32_t jsonBufLen);
+
 OSMIUM_API void Osmium_DestroyTransport(void* transport);
 
 OSMIUM_API int32_t Osmium_ConnectPeerP2P(

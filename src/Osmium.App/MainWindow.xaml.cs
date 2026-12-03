@@ -107,6 +107,10 @@ public sealed partial class MainWindow : Window
             _trayIcon = null;
         };
 
+        if (OsmiumEditionMode.IsLanOnly)
+        {
+            NavAccountItem.Visibility = Visibility.Collapsed;
+        }
         NavView.SelectedItem = NavOverviewItem;
     }
 

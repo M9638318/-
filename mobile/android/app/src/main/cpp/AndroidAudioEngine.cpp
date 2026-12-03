@@ -9,6 +9,119 @@
 #include <ctime>
 #include <dlfcn.h>
 
+namespace osmium::mobile
+{
+    // AAudio was introduced in Android 8.0 (API 26). Keep it optional so that
+    // the native engine can still load on Android 7.x (API 24/25). On those
+    // versions video/input continue to work; audio playback and microphone
+    // capture are gracefully unavailable until an older-API backend is added.
+    class AndroidAAudioApi
+    {
+    public:
+        using CreateBuilderFn = decltype(&AAudio_createStreamBuilder);
+        using BuilderSetDirectionFn = decltype(&AAudioStreamBuilder_setDirection);
+        using BuilderSetSharingModeFn = decltype(&AAudioStreamBuilder_setSharingMode);
+        using BuilderSetSampleRateFn = decltype(&AAudioStreamBuilder_setSampleRate);
+        using BuilderSetChannelCountFn = decltype(&AAudioStreamBuilder_setChannelCount);
+        using BuilderSetFormatFn = decltype(&AAudioStreamBuilder_setFormat);
+        using BuilderSetPerformanceModeFn = decltype(&AAudioStreamBuilder_setPerformanceMode);
+        using BuilderSetDataCallbackFn = decltype(&AAudioStreamBuilder_setDataCallback);
+        using BuilderSetErrorCallbackFn = decltype(&AAudioStreamBuilder_setErrorCallback);
+        using BuilderSetInt32Fn = void (*)(AAudioStreamBuilder*, int32_t);
+        using BuilderOpenStreamFn = decltype(&AAudioStreamBuilder_openStream);
+        using BuilderDeleteFn = decltype(&AAudioStreamBuilder_delete);
+        using StreamGetFramesPerBurstFn = decltype(&AAudioStream_getFramesPerBurst);
+        using StreamGetBufferCapacityFn = decltype(&AAudioStream_getBufferCapacityInFrames);
+        using StreamSetBufferSizeFn = decltype(&AAudioStream_setBufferSizeInFrames);
+        using StreamRequestStartFn = decltype(&AAudioStream_requestStart);
+        using StreamGetBufferSizeFn = decltype(&AAudioStream_getBufferSizeInFrames);
+        using StreamGetTimestampFn = decltype(&AAudioStream_getTimestamp);
+        using StreamGetFramesWrittenFn = decltype(&AAudioStream_getFramesWritten);
+        using StreamRequestStopFn = decltype(&AAudioStream_requestStop);
+        using StreamCloseFn = decltype(&AAudioStream_close);
+
+        static AndroidAAudioApi& Instance()
+        {
+            static AndroidAAudioApi api;
+            return api;
+        }
+
+        bool IsAvailable() const
+        {
+            return library != nullptr && createStreamBuilder && builderSetDirection &&
+                builderSetSharingMode && builderSetSampleRate && builderSetChannelCount &&
+                builderSetFormat && builderSetPerformanceMode && builderSetDataCallback &&
+                builderSetErrorCallback && builderOpenStream && builderDelete &&
+                streamGetFramesPerBurst && streamGetBufferCapacity && streamSetBufferSize &&
+                streamRequestStart && streamGetBufferSize && streamGetTimestamp &&
+                streamGetFramesWritten && streamRequestStop && streamClose;
+        }
+
+        CreateBuilderFn createStreamBuilder = nullptr;
+        BuilderSetDirectionFn builderSetDirection = nullptr;
+        BuilderSetSharingModeFn builderSetSharingMode = nullptr;
+        BuilderSetSampleRateFn builderSetSampleRate = nullptr;
+        BuilderSetChannelCountFn builderSetChannelCount = nullptr;
+        BuilderSetFormatFn builderSetFormat = nullptr;
+        BuilderSetPerformanceModeFn builderSetPerformanceMode = nullptr;
+        BuilderSetDataCallbackFn builderSetDataCallback = nullptr;
+        BuilderSetErrorCallbackFn builderSetErrorCallback = nullptr;
+        BuilderSetInt32Fn builderSetUsage = nullptr;
+        BuilderSetInt32Fn builderSetContentType = nullptr;
+        BuilderSetInt32Fn builderSetInputPreset = nullptr;
+        BuilderOpenStreamFn builderOpenStream = nullptr;
+        BuilderDeleteFn builderDelete = nullptr;
+        StreamGetFramesPerBurstFn streamGetFramesPerBurst = nullptr;
+        StreamGetBufferCapacityFn streamGetBufferCapacity = nullptr;
+        StreamSetBufferSizeFn streamSetBufferSize = nullptr;
+        StreamRequestStartFn streamRequestStart = nullptr;
+        StreamGetBufferSizeFn streamGetBufferSize = nullptr;
+        StreamGetTimestampFn streamGetTimestamp = nullptr;
+        StreamGetFramesWrittenFn streamGetFramesWritten = nullptr;
+        StreamRequestStopFn streamRequestStop = nullptr;
+        StreamCloseFn streamClose = nullptr;
+
+    private:
+        AndroidAAudioApi()
+        {
+            library = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
+            if (!library) return;
+#define OSMIUM_LOAD_AAUDIO(member, symbol) member = reinterpret_cast<decltype(member)>(dlsym(library, symbol))
+            OSMIUM_LOAD_AAUDIO(createStreamBuilder, "AAudio_createStreamBuilder");
+            OSMIUM_LOAD_AAUDIO(builderSetDirection, "AAudioStreamBuilder_setDirection");
+            OSMIUM_LOAD_AAUDIO(builderSetSharingMode, "AAudioStreamBuilder_setSharingMode");
+            OSMIUM_LOAD_AAUDIO(builderSetSampleRate, "AAudioStreamBuilder_setSampleRate");
+            OSMIUM_LOAD_AAUDIO(builderSetChannelCount, "AAudioStreamBuilder_setChannelCount");
+            OSMIUM_LOAD_AAUDIO(builderSetFormat, "AAudioStreamBuilder_setFormat");
+            OSMIUM_LOAD_AAUDIO(builderSetPerformanceMode, "AAudioStreamBuilder_setPerformanceMode");
+            OSMIUM_LOAD_AAUDIO(builderSetDataCallback, "AAudioStreamBuilder_setDataCallback");
+            OSMIUM_LOAD_AAUDIO(builderSetErrorCallback, "AAudioStreamBuilder_setErrorCallback");
+            OSMIUM_LOAD_AAUDIO(builderSetUsage, "AAudioStreamBuilder_setUsage");
+            OSMIUM_LOAD_AAUDIO(builderSetContentType, "AAudioStreamBuilder_setContentType");
+            OSMIUM_LOAD_AAUDIO(builderSetInputPreset, "AAudioStreamBuilder_setInputPreset");
+            OSMIUM_LOAD_AAUDIO(builderOpenStream, "AAudioStreamBuilder_openStream");
+            OSMIUM_LOAD_AAUDIO(builderDelete, "AAudioStreamBuilder_delete");
+            OSMIUM_LOAD_AAUDIO(streamGetFramesPerBurst, "AAudioStream_getFramesPerBurst");
+            OSMIUM_LOAD_AAUDIO(streamGetBufferCapacity, "AAudioStream_getBufferCapacityInFrames");
+            OSMIUM_LOAD_AAUDIO(streamSetBufferSize, "AAudioStream_setBufferSizeInFrames");
+            OSMIUM_LOAD_AAUDIO(streamRequestStart, "AAudioStream_requestStart");
+            OSMIUM_LOAD_AAUDIO(streamGetBufferSize, "AAudioStream_getBufferSizeInFrames");
+            OSMIUM_LOAD_AAUDIO(streamGetTimestamp, "AAudioStream_getTimestamp");
+            OSMIUM_LOAD_AAUDIO(streamGetFramesWritten, "AAudioStream_getFramesWritten");
+            OSMIUM_LOAD_AAUDIO(streamRequestStop, "AAudioStream_requestStop");
+            OSMIUM_LOAD_AAUDIO(streamClose, "AAudioStream_close");
+#undef OSMIUM_LOAD_AAUDIO
+        }
+
+        ~AndroidAAudioApi()
+        {
+            if (library) dlclose(library);
+        }
+
+        void* library = nullptr;
+    };
+}
+
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "OsmiumAudio", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "OsmiumAudio", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "OsmiumAudio", __VA_ARGS__)
@@ -17,6 +130,7 @@ namespace osmium::mobile
 {
     namespace
     {
+        std::atomic<bool> g_AAudioUnavailableWarningLogged{false};
         constexpr size_t kMaxJitterSlots = 24;
         constexpr int kDefaultSampleRate = 48000;
         constexpr int kDefaultFrameSamples = 960; // 20ms @ 48kHz
@@ -159,10 +273,11 @@ namespace osmium::mobile
 
     void AndroidAudioEngine::StopPlayback()
     {
+        auto& aaudio = AndroidAAudioApi::Instance();
         if (m_PlayStream)
         {
-            AAudioStream_requestStop(m_PlayStream);
-            AAudioStream_close(m_PlayStream);
+            if (aaudio.streamRequestStop) aaudio.streamRequestStop(m_PlayStream);
+            if (aaudio.streamClose) aaudio.streamClose(m_PlayStream);
             m_PlayStream = nullptr;
         }
         if (m_Decoder)
@@ -192,6 +307,13 @@ namespace osmium::mobile
 
     bool AndroidAudioEngine::EnsurePlayback(uint16_t sampleRate, uint8_t channels)
     {
+        auto& aaudio = AndroidAAudioApi::Instance();
+        if (!aaudio.IsAvailable())
+        {
+            if (!g_AAudioUnavailableWarningLogged.exchange(true, std::memory_order_acq_rel))
+                LOGW("AAudio is unavailable on this Android version; native audio output and microphone are disabled");
+            return false;
+        }
         if (sampleRate == 0) sampleRate = kDefaultSampleRate;
         if (channels == 0 || channels > 2) channels = 2;
 
@@ -225,33 +347,26 @@ namespace osmium::mobile
         auto tryOpenStream = [&](aaudio_format_t fmt) -> bool
         {
             AAudioStreamBuilder* builder = nullptr;
-            if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder)
+            if (aaudio.createStreamBuilder(&builder) != AAUDIO_OK || !builder)
             {
                 return false;
             }
 
             // CRITICAL: Keep AAUDIO_PERFORMANCE_MODE_NONE + AAUDIO_USAGE_MEDIA + AAUDIO_CONTENT_TYPE_MUSIC
             // to prevent OEM Game-Audio DSP/Wi-Fi coexistence from starving 2.4GHz Wi-Fi IRQs.
-            AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-            AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
-            AAudioStreamBuilder_setSampleRate(builder, sampleRate);
-            AAudioStreamBuilder_setChannelCount(builder, channels);
-            AAudioStreamBuilder_setFormat(builder, fmt);
-            AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
-            using SetInt32Fn = void (*)(AAudioStreamBuilder*, int32_t);
-            if (auto fn = reinterpret_cast<SetInt32Fn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage")))
-            {
-                fn(builder, AAUDIO_USAGE_MEDIA);
-            }
-            if (auto fn = reinterpret_cast<SetInt32Fn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType")))
-            {
-                fn(builder, AAUDIO_CONTENT_TYPE_MUSIC);
-            }
-            AAudioStreamBuilder_setDataCallback(builder, &AndroidAudioEngine::PlaybackCallback, this);
-            AAudioStreamBuilder_setErrorCallback(builder, &AndroidAudioEngine::PlaybackErrorCallback, this);
+            aaudio.builderSetDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+            aaudio.builderSetSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+            aaudio.builderSetSampleRate(builder, sampleRate);
+            aaudio.builderSetChannelCount(builder, channels);
+            aaudio.builderSetFormat(builder, fmt);
+            aaudio.builderSetPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
+            if (aaudio.builderSetUsage) aaudio.builderSetUsage(builder, AAUDIO_USAGE_MEDIA);
+            if (aaudio.builderSetContentType) aaudio.builderSetContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+            aaudio.builderSetDataCallback(builder, &AndroidAudioEngine::PlaybackCallback, this);
+            aaudio.builderSetErrorCallback(builder, &AndroidAudioEngine::PlaybackErrorCallback, this);
 
-            aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &m_PlayStream);
-            AAudioStreamBuilder_delete(builder);
+            aaudio_result_t res = aaudio.builderOpenStream(builder, &m_PlayStream);
+            aaudio.builderDelete(builder);
             if (res != AAUDIO_OK || !m_PlayStream)
             {
                 m_PlayStream = nullptr;
@@ -275,15 +390,15 @@ namespace osmium::mobile
 
         // Set AAudio internal buffer to >=3 bursts (~50-60ms) to avoid AudioFlinger HAL
         // underruns under concurrent HW video decoding while keeping latency measurable.
-        const int32_t burst = std::max<int32_t>(1, AAudioStream_getFramesPerBurst(m_PlayStream));
-        const int32_t capacity = AAudioStream_getBufferCapacityInFrames(m_PlayStream);
+        const int32_t burst = std::max<int32_t>(1, aaudio.streamGetFramesPerBurst(m_PlayStream));
+        const int32_t capacity = aaudio.streamGetBufferCapacity(m_PlayStream);
         const int32_t targetFrames = std::clamp<int32_t>(
             std::max<int32_t>(burst * 3, static_cast<int32_t>(sampleRate) / 20),
             burst,
             std::max<int32_t>(burst, capacity));
-        AAudioStream_setBufferSizeInFrames(m_PlayStream, targetFrames);
+        aaudio.streamSetBufferSize(m_PlayStream, targetFrames);
 
-        aaudio_result_t startRes = AAudioStream_requestStart(m_PlayStream);
+        aaudio_result_t startRes = aaudio.streamRequestStart(m_PlayStream);
         if (startRes != AAUDIO_OK)
         {
             LOGE("AAudio start output stream failed: %d", startRes);
@@ -296,7 +411,7 @@ namespace osmium::mobile
         m_HwDacLatencyUs = 45000.0;
         m_LastHwTimestampQueryUs = 0;
         LOGI("AAudio output started (%u Hz, %u ch, fmt=%s, media mode, burst=%d, buf=%d)",
-             sampleRate, channels, useFloat ? "F32" : "I16", burst, AAudioStream_getBufferSizeInFrames(m_PlayStream));
+             sampleRate, channels, useFloat ? "F32" : "I16", burst, aaudio.streamGetBufferSize(m_PlayStream));
         return true;
     }
 
@@ -779,16 +894,17 @@ namespace osmium::mobile
 
     void AndroidAudioEngine::UpdateHardwareLatencyEstimate()
     {
-        if (!m_PlayStream || m_PlaySampleRate == 0) return;
+        auto& aaudio = AndroidAAudioApi::Instance();
+        if (!aaudio.IsAvailable() || !m_PlayStream || m_PlaySampleRate == 0) return;
         const uint64_t nowUs = MobileTransport::NowMicros();
         if (nowUs - m_LastHwTimestampQueryUs < 250000ULL) return;
         m_LastHwTimestampQueryUs = nowUs;
 
         int64_t framePosition = 0;
         int64_t timeNanoseconds = 0;
-        if (AAudioStream_getTimestamp(m_PlayStream, CLOCK_MONOTONIC, &framePosition, &timeNanoseconds) == AAUDIO_OK)
+        if (aaudio.streamGetTimestamp(m_PlayStream, CLOCK_MONOTONIC, &framePosition, &timeNanoseconds) == AAUDIO_OK)
         {
-            const int64_t framesWritten = AAudioStream_getFramesWritten(m_PlayStream);
+            const int64_t framesWritten = aaudio.streamGetFramesWritten(m_PlayStream);
             const int64_t nowNs = NowMonotonicNanos();
             const int64_t pendingFrames = framesWritten - framePosition;
             if (pendingFrames >= 0 && pendingFrames < static_cast<int64_t>(m_PlaySampleRate) * 2)
@@ -1249,6 +1365,13 @@ namespace osmium::mobile
 
     bool AndroidAudioEngine::StartMicCapture(MicFrameCallback callback)
     {
+        auto& aaudio = AndroidAAudioApi::Instance();
+        if (!aaudio.IsAvailable())
+        {
+            if (!g_AAudioUnavailableWarningLogged.exchange(true, std::memory_order_acq_rel))
+                LOGW("AAudio is unavailable on this Android version; microphone capture is disabled");
+            return false;
+        }
         std::lock_guard<std::mutex> lock(m_MicMutex);
         if (m_MicStream) return true;
 
@@ -1271,27 +1394,24 @@ namespace osmium::mobile
         m_MicReadPos = 0;
 
         AAudioStreamBuilder* builder = nullptr;
-        if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder)
+        if (aaudio.createStreamBuilder(&builder) != AAUDIO_OK || !builder)
         {
             opus_encoder_destroy(m_Encoder);
             m_Encoder = nullptr;
             return false;
         }
 
-        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
-        AAudioStreamBuilder_setSampleRate(builder, kMicSampleRate);
-        AAudioStreamBuilder_setChannelCount(builder, kMicChannels);
-        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
-        using SetInputPresetFn = void (*)(AAudioStreamBuilder*, int32_t);
-        if (auto fn = reinterpret_cast<SetInputPresetFn>(dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setInputPreset")))
-        {
-            fn(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
-        }
-        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-        AAudioStreamBuilder_setDataCallback(builder, &AndroidAudioEngine::MicCallback, this);
+        aaudio.builderSetDirection(builder, AAUDIO_DIRECTION_INPUT);
+        aaudio.builderSetSampleRate(builder, kMicSampleRate);
+        aaudio.builderSetChannelCount(builder, kMicChannels);
+        aaudio.builderSetFormat(builder, AAUDIO_FORMAT_PCM_I16);
+        if (aaudio.builderSetInputPreset)
+            aaudio.builderSetInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
+        aaudio.builderSetPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        aaudio.builderSetDataCallback(builder, &AndroidAudioEngine::MicCallback, this);
 
-        aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &m_MicStream);
-        AAudioStreamBuilder_delete(builder);
+        aaudio_result_t res = aaudio.builderOpenStream(builder, &m_MicStream);
+        aaudio.builderDelete(builder);
         if (res != AAUDIO_OK || !m_MicStream)
         {
             LOGW("AAudio mic stream open failed: %d", res);
@@ -1300,9 +1420,9 @@ namespace osmium::mobile
             return false;
         }
 
-        if (AAudioStream_requestStart(m_MicStream) != AAUDIO_OK)
+        if (aaudio.streamRequestStart(m_MicStream) != AAUDIO_OK)
         {
-            AAudioStream_close(m_MicStream);
+            aaudio.streamClose(m_MicStream);
             m_MicStream = nullptr;
             opus_encoder_destroy(m_Encoder);
             m_Encoder = nullptr;
@@ -1315,11 +1435,12 @@ namespace osmium::mobile
 
     void AndroidAudioEngine::StopMicCapture()
     {
+        auto& aaudio = AndroidAAudioApi::Instance();
         std::lock_guard<std::mutex> lock(m_MicMutex);
         if (m_MicStream)
         {
-            AAudioStream_requestStop(m_MicStream);
-            AAudioStream_close(m_MicStream);
+            if (aaudio.streamRequestStop) aaudio.streamRequestStop(m_MicStream);
+            if (aaudio.streamClose) aaudio.streamClose(m_MicStream);
             m_MicStream = nullptr;
         }
         if (m_Encoder)

@@ -29,6 +29,21 @@ class AccountService {
             validateStatus: (_) => true,
           ),
         );
+    if (OsmiumConstants.isLanOnlyBuild) {
+      _dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.cancel,
+                message: 'Cloud account services are disabled in Osmium LAN Edition.',
+              ),
+            );
+          },
+        ),
+      );
+    }
   }
 
   final SecureStorageService _secureStorage;
