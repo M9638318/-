@@ -279,7 +279,7 @@ class LanPairingClient {
     try {
       final isPairing = existingPairKey == null;
       final keyPair = await _ecdh.newKeyPair();
-      final publicKey = await keyPair.extractPublicKey() as EcPublicKey;
+      final publicKey = await keyPair.extractPublicKey();
       final clientPublic = Uint8List.fromList([4, ...publicKey.x, ...publicKey.y]);
       if (clientPublic.length != 65 || clientPublic[0] != 4) {
         throw StateError('本地 P-256 公钥格式不受支持');
@@ -312,7 +312,7 @@ class LanPairingClient {
         ),
       );
       final sharedBytes = await shared.extractBytes();
-      final seed = isPairing ? pairingSecret! : existingPairKey!;
+      final seed = isPairing ? pairingSecret! : existingPairKey;
       final salt = Uint8List.fromList([...seed, ...clientNonce, ...serverNonce]);
       final ids = '$normalizedClientId|$normalizedHostId';
       final authInfo = utf8.encode('${isPairing ? 'osmium-lan-pair-auth-v1|' : 'osmium-lan-session-auth-v1|'}$ids');
@@ -332,7 +332,7 @@ class LanPairingClient {
 
       final pairKey = isPairing
           ? await _derive(sharedBytes, salt, _pairSaltInfo)
-          : Uint8List.fromList(existingPairKey!);
+          : Uint8List.fromList(existingPairKey);
       if (isPairing) await storage.saveLanPairingKey(normalizedHostId, pairKey);
       final sessionKey = await _derive(
         sharedBytes,
@@ -485,9 +485,13 @@ class _SocketReader {
       final request = _requests.first;
       final available = _chunks.fold<int>(0, (sum, chunk) => sum + chunk.length) - _headOffset;
       if (available < request.length) {
-        if (_error != null) request.completer.completeError(_error!);
-        else if (_done) request.completer.completeError(const SocketException('LAN peer disconnected'));
-        else break;
+        if (_error != null) {
+          request.completer.completeError(_error!);
+        } else if (_done) {
+          request.completer.completeError(const SocketException('LAN peer disconnected'));
+        } else {
+          break;
+        }
         _requests.removeAt(0);
         continue;
       }
