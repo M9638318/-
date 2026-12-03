@@ -34,6 +34,12 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Verify LAN-only network isolation
+        run: python3 scripts/verify-lan-only.py
+
+      - name: Verify LAN Phase 4 security and transport path
+        run: python3 scripts/verify-lan-phase4.py
+
       - name: Resolve build metadata
         id: meta
         shell: bash
@@ -49,7 +55,7 @@ jobs:
             version=$(tr -d '\r' < src/Osmium.App/Osmium.App.csproj | grep -E '<Version>[^<]+</Version>' | head -n 1 | sed -E 's/.*<Version>([^<]+)<\/Version>.*/\1/' || true)
           fi
           if [ -z "$version" ]; then
-            version="1.1.2"
+            version="1.2.0"
           fi
           version="${version#v}"
 
@@ -286,6 +292,76 @@ jobs:
           path: Osmium-Portable-*.zip
           if-no-files-found: error
 
+  package-lightweight:
+    name: Package Lightweight (Framework-dependent)
+    needs: [prepare, build-native]
+    runs-on: windows-latest
+    outputs:
+      artifact_name: ${{ steps.pack.outputs.artifact_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download native engine and runtime files
+        uses: actions/download-artifact@v4
+        with:
+          name: native-build
+          path: native/bin/x64/Release
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish framework-dependent Windows app
+        shell: pwsh
+        run: |
+          $publish = Join-Path $env:GITHUB_WORKSPACE "lightweight-publish"
+          dotnet publish src\Osmium.App\Osmium.App.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            -p:SelfContained=false `
+            -p:WindowsAppSDKSelfContained=false `
+            -p:PublishProfile=win-x64-framework-dependent `
+            -p:PublishDir="$publish\"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $required = @("Osmium.exe", "OsmiumEngine.dll", "SDL3.dll", "avcodec-62.dll", "avutil-60.dll", "swscale-9.dll", "swresample-6.dll")
+          foreach ($name in $required) {
+            if (-not (Test-Path (Join-Path $publish $name))) {
+              Write-Output "::error::Missing lightweight runtime file: $name"
+              exit 1
+            }
+          }
+
+      - name: Package lightweight ZIP
+        id: pack
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          $sha = "${{ needs.prepare.outputs.short_sha }}"
+          $readme = @'
+          Osmium Lightweight Windows build
+
+          This package is framework-dependent. It does NOT include the .NET 8 Desktop Runtime or Windows App Runtime.
+          Install the required Microsoft .NET 8 Desktop Runtime (x64) and Windows App Runtime matching this build before launching Osmium.exe.
+          The full installer remains available if you prefer a package that carries its runtime dependencies.
+          '@
+          Set-Content -Path "lightweight-publish\README-LIGHTWEIGHT.txt" -Value $readme -Encoding UTF8
+          $zip = "Osmium-Lightweight-v$version-$sha.zip"
+          Compress-Archive -Path "lightweight-publish\*" -DestinationPath $zip -Force
+          $artifact = "Osmium-Lightweight-v$version-$sha"
+          "artifact_name=$artifact" >> $env:GITHUB_OUTPUT
+          Get-Item $zip | Format-List Name,Length
+
+      - name: Upload lightweight ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.artifact_name }}
+          path: Osmium-Lightweight-*.zip
+          if-no-files-found: error
+
   summary:
     name: Pipeline Summary
     if: always()
@@ -295,6 +371,7 @@ jobs:
       - build-app
       - package-installer
       - package-portable
+      - package-lightweight
     runs-on: ubuntu-latest
     steps:
       - name: Write pipeline summary
@@ -305,10 +382,12 @@ jobs:
           R_APP: ${{ needs.build-app.result }}
           R_INSTALLER: ${{ needs.package-installer.result }}
           R_PORTABLE: ${{ needs.package-portable.result }}
+          R_LIGHTWEIGHT: ${{ needs.package-lightweight.result }}
           SHA: ${{ needs.prepare.outputs.sha }}
           VERSION: ${{ needs.prepare.outputs.version }}
           INSTALLER_ARTIFACT: ${{ needs.package-installer.outputs.artifact_name }}
           PORTABLE_ARTIFACT: ${{ needs.package-portable.outputs.artifact_name }}
+          LIGHTWEIGHT_ARTIFACT: ${{ needs.package-lightweight.outputs.artifact_name }}
         run: |
           cls() {
             case "$1" in
@@ -330,6 +409,9 @@ jobs:
             if [ -n "$PORTABLE_ARTIFACT" ]; then
               echo "- **Portable Artifact**: \`${PORTABLE_ARTIFACT}\`"
             fi
+            if [ -n "$LIGHTWEIGHT_ARTIFACT" ]; then
+              echo "- **Lightweight Artifact**: \`${LIGHTWEIGHT_ARTIFACT}\`"
+            fi
             echo ""
             echo '```mermaid'
             echo 'flowchart LR'
@@ -337,6 +419,7 @@ jobs:
             echo '  N --> A[Build Osmium.App]'
             echo '  A --> I[Package Installer]'
             echo '  A --> Z[Package Portable ZIP]'
+            echo '  N --> L[Package Lightweight ZIP]'
             echo '  classDef ok fill:#2da44e,stroke:#1a7f37,color:#ffffff'
             echo '  classDef failed fill:#cf222e,stroke:#a40e26,color:#ffffff'
             echo '  classDef cancelled fill:#9a6700,stroke:#7d4e00,color:#ffffff'
@@ -346,6 +429,7 @@ jobs:
             echo "  class A $(cls "$R_APP")"
             echo "  class I $(cls "$R_INSTALLER")"
             echo "  class Z $(cls "$R_PORTABLE")"
+            echo "  class L $(cls "$R_LIGHTWEIGHT")"
             echo '```'
             echo ""
             echo "| Job | Result |"
@@ -355,4 +439,5 @@ jobs:
             echo "| Build Osmium.App | ${R_APP} |"
             echo "| Package Installer | ${R_INSTALLER} |"
             echo "| Package Portable ZIP | ${R_PORTABLE} |"
+            echo "| Package Lightweight ZIP | ${R_LIGHTWEIGHT} |"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -59,7 +59,7 @@ jobs:
 
           full_version=$(tr -d '\r' < mobile/pubspec.yaml | grep -E '^version:[[:space:]]*' | head -n 1 | sed -E 's/^version:[[:space:]]*//' | awk '{print $1}' || true)
           if [ -z "$full_version" ]; then
-            full_version="1.1.2+6"
+            full_version="1.2.0+8"
           fi
           version="${full_version%%+*}"
           version="${version#v}"
@@ -88,6 +88,12 @@ jobs:
       - name: Fetch Dart dependencies
         working-directory: mobile
         run: flutter pub get
+
+      - name: Verify LAN-only network guards
+        run: python3 scripts/verify-lan-only.py
+
+      - name: Verify LAN Phase 4 security and transport path
+        run: python3 scripts/verify-lan-phase4.py
 
       - name: Run Flutter analyzer
         working-directory: mobile
@@ -196,50 +202,53 @@ jobs:
             echo "::warning::Android signing secrets are not configured; building a debug-key-signed test APK"
           fi
 
-      - name: Build Android APK (Release, arm64-v8a + x86_64)
-        working-directory: mobile
-        run: flutter build apk --release --target-platform=android-arm64,android-x64
-
-      - name: Build Android App Bundle (Release)
-        if: ${{ inputs.build_aab == true }}
-        working-directory: mobile
-        run: flutter build appbundle --release --target-platform=android-arm64,android-x64
-
-      - name: Verify and stage Android artifacts
+      - name: Build and stage ABI-specific APKs
         id: stage
+        working-directory: .
         shell: bash
         run: |
           set -euo pipefail
-
           version="${{ needs.prepare.outputs.version }}"
           short_sha="${{ needs.prepare.outputs.short_sha }}"
-          apk_src="mobile/build/app/outputs/flutter-apk/app-release.apk"
-          aab_src="mobile/build/app/outputs/bundle/release/app-release.aab"
           stage_dir="mobile-artifacts"
           mkdir -p "${stage_dir}"
 
-          if [ ! -f "${apk_src}" ]; then
-            echo "::error::Expected APK not found: ${apk_src}"
-            exit 1
-          fi
-
-          for abi in arm64-v8a x86_64; do
-            if ! unzip -l "${apk_src}" | grep -q "lib/${abi}/libosmium_mobile_engine.so"; then
-              echo "::error::lib/${abi}/libosmium_mobile_engine.so missing from ${apk_src}"
+          # Build each ABI separately. A phone downloads only the native engine
+          # matching its CPU instead of carrying all architectures in one APK.
+          while IFS=' ' read -r abi target; do
+            echo "Building ABI ${abi} (${target})"
+            (cd mobile && flutter build apk --release --target-platform="${target}")
+            apk_src="mobile/build/app/outputs/flutter-apk/app-release.apk"
+            if [ ! -f "${apk_src}" ]; then
+              echo "::error::APK missing for ${abi}: ${apk_src}"
               exit 1
             fi
-          done
-
-          apk_name="Osmium-Mobile-v${version}-${short_sha}.apk"
-          artifact_name="Osmium-Mobile-Android-v${version}-${short_sha}"
-
-          cp "${apk_src}" "${stage_dir}/${apk_name}"
+            if ! unzip -l "${apk_src}" | grep -q "lib/${abi}/libosmium_mobile_engine.so"; then
+              echo "::error::Expected ${abi} native engine missing from APK"
+              exit 1
+            fi
+            native_tmp="$(mktemp -d)"
+            unzip -q "${apk_src}" "lib/${abi}/libosmium_mobile_engine.so" -d "${native_tmp}"
+            engine_so="${native_tmp}/lib/${abi}/libosmium_mobile_engine.so"
+            if readelf -d "${engine_so}" | grep -q 'libaaudio\.so'; then
+              echo "::error::${abi} engine hard-links libaaudio.so; Android 7 would fail to load it"
+              exit 1
+            fi
+            rm -rf "${native_tmp}"
+            cp "${apk_src}" "${stage_dir}/Osmium-Mobile-${abi}-v${version}-${short_sha}.apk"
+          done <<'ABI_MATRIX'
+          armeabi-v7a android-arm
+          arm64-v8a android-arm64
+          x86_64 android-x64
+          ABI_MATRIX
 
           aab_name=""
           if [ "${{ inputs.build_aab }}" = "true" ]; then
+            (cd mobile && flutter build appbundle --release --target-platform=android-arm,android-arm64,android-x64)
+            aab_src="mobile/build/app/outputs/bundle/release/app-release.aab"
             if [ ! -f "${aab_src}" ]; then
               echo "::error::Expected AAB not found: ${aab_src}"
-            exit 1
+              exit 1
             fi
             aab_name="Osmium-Mobile-v${version}-${short_sha}.aab"
             cp "${aab_src}" "${stage_dir}/${aab_name}"
@@ -247,9 +256,10 @@ jobs:
 
           (cd "${stage_dir}" && sha256sum * > SHA256SUMS.txt)
           ls -lh "${stage_dir}"
-
+          artifact_name="Osmium-Mobile-ABI-Split-v${version}-${short_sha}"
+          apk_names="Osmium-Mobile-armeabi-v7a-v${version}-${short_sha}.apk,Osmium-Mobile-arm64-v8a-v${version}-${short_sha}.apk,Osmium-Mobile-x86_64-v${version}-${short_sha}.apk"
           echo "artifact_name=${artifact_name}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=${apk_name}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${apk_names}" >> "$GITHUB_OUTPUT"
           echo "aab_name=${aab_name}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android artifacts
