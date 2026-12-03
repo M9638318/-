@@ -18,27 +18,27 @@ namespace osmium::mobile
     class AndroidAAudioApi
     {
     public:
-        using CreateBuilderFn = decltype(&AAudio_createStreamBuilder);
-        using BuilderSetDirectionFn = decltype(&AAudioStreamBuilder_setDirection);
-        using BuilderSetSharingModeFn = decltype(&AAudioStreamBuilder_setSharingMode);
-        using BuilderSetSampleRateFn = decltype(&AAudioStreamBuilder_setSampleRate);
-        using BuilderSetChannelCountFn = decltype(&AAudioStreamBuilder_setChannelCount);
-        using BuilderSetFormatFn = decltype(&AAudioStreamBuilder_setFormat);
-        using BuilderSetPerformanceModeFn = decltype(&AAudioStreamBuilder_setPerformanceMode);
-        using BuilderSetDataCallbackFn = decltype(&AAudioStreamBuilder_setDataCallback);
-        using BuilderSetErrorCallbackFn = decltype(&AAudioStreamBuilder_setErrorCallback);
+        using CreateBuilderFn = aaudio_result_t (*)(AAudioStreamBuilder**);
+        using BuilderSetDirectionFn = aaudio_result_t (*)(AAudioStreamBuilder*, aaudio_direction_t);
+        using BuilderSetSharingModeFn = aaudio_result_t (*)(AAudioStreamBuilder*, aaudio_sharing_mode_t);
+        using BuilderSetSampleRateFn = aaudio_result_t (*)(AAudioStreamBuilder*, int32_t);
+        using BuilderSetChannelCountFn = aaudio_result_t (*)(AAudioStreamBuilder*, int32_t);
+        using BuilderSetFormatFn = aaudio_result_t (*)(AAudioStreamBuilder*, aaudio_format_t);
+        using BuilderSetPerformanceModeFn = aaudio_result_t (*)(AAudioStreamBuilder*, aaudio_performance_mode_t);
+        using BuilderSetDataCallbackFn = aaudio_result_t (*)(AAudioStreamBuilder*, AAudioStream_dataCallback, void*);
+        using BuilderSetErrorCallbackFn = aaudio_result_t (*)(AAudioStreamBuilder*, AAudioStream_errorCallback, void*);
         using BuilderSetInt32Fn = void (*)(AAudioStreamBuilder*, int32_t);
-        using BuilderOpenStreamFn = decltype(&AAudioStreamBuilder_openStream);
-        using BuilderDeleteFn = decltype(&AAudioStreamBuilder_delete);
-        using StreamGetFramesPerBurstFn = decltype(&AAudioStream_getFramesPerBurst);
-        using StreamGetBufferCapacityFn = decltype(&AAudioStream_getBufferCapacityInFrames);
-        using StreamSetBufferSizeFn = decltype(&AAudioStream_setBufferSizeInFrames);
-        using StreamRequestStartFn = decltype(&AAudioStream_requestStart);
-        using StreamGetBufferSizeFn = decltype(&AAudioStream_getBufferSizeInFrames);
-        using StreamGetTimestampFn = decltype(&AAudioStream_getTimestamp);
-        using StreamGetFramesWrittenFn = decltype(&AAudioStream_getFramesWritten);
-        using StreamRequestStopFn = decltype(&AAudioStream_requestStop);
-        using StreamCloseFn = decltype(&AAudioStream_close);
+        using BuilderOpenStreamFn = aaudio_result_t (*)(AAudioStreamBuilder*, AAudioStream**);
+        using BuilderDeleteFn = aaudio_result_t (*)(AAudioStreamBuilder*);
+        using StreamGetFramesPerBurstFn = int32_t (*)(AAudioStream*);
+        using StreamGetBufferCapacityFn = int32_t (*)(AAudioStream*);
+        using StreamSetBufferSizeFn = int32_t (*)(AAudioStream*, int32_t);
+        using StreamRequestStartFn = aaudio_result_t (*)(AAudioStream*);
+        using StreamGetBufferSizeFn = int32_t (*)(AAudioStream*);
+        using StreamGetTimestampFn = aaudio_result_t (*)(AAudioStream*, clockid_t, int64_t*, int64_t*);
+        using StreamGetFramesWrittenFn = int64_t (*)(AAudioStream*);
+        using StreamRequestStopFn = aaudio_result_t (*)(AAudioStream*);
+        using StreamCloseFn = aaudio_result_t (*)(AAudioStream*);
 
         static AndroidAAudioApi& Instance()
         {
