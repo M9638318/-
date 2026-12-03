@@ -1,0 +1,55 @@
+name: Diag Android
+
+on:
+  push:
+    paths:
+      - '.github/workflows/Diag Android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Run analyze and pub get
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "=== FLUTTER VERSION ==="
+            flutter --version
+            echo "=== PUB GET ==="
+            (cd mobile && flutter pub get)
+            echo "PUB_GET_EXIT=$?"
+            echo "=== ANALYZE ==="
+            (cd mobile && flutter analyze --no-pub)
+            echo "ANALYZE_EXIT=$?"
+          } > /tmp/diag.txt 2>&1
+          echo "done"
+
+      - name: Write diagnostics to repo
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          B64=$(base64 -w0 /tmp/diag.txt)
+          CONTENT=$(python3 -c "import json,sys; print(json.dumps(sys.argv[1]))" "$B64")
+          curl -sS -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "{\"message\":\"diag android analyze\",\"content\":$CONTENT}" \
+            "https://api.github.com/repos/M9638318/-/contents/DIAG_ANALYZE.txt?ref=main" \
+            > /tmp/resp.txt
+          head -c 300 /tmp/resp.txt
