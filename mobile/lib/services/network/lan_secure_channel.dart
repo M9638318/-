@@ -368,7 +368,7 @@ class LanPairingClient {
 
       final pairKey = isPairing
           ? await _derive(sharedBytes, salt, _pairSaltInfo)
-          : Uint8List.fromList(existingPairKey!);
+          : Uint8List.fromList(existingPairKey);
       if (isPairing) await storage.saveLanPairingKey(normalizedHostId, pairKey);
       final sessionKey = await _derive(
         sharedBytes,
@@ -521,9 +521,13 @@ class _SocketReader {
       final request = _requests.first;
       final available = _chunks.fold<int>(0, (sum, chunk) => sum + chunk.length) - _headOffset;
       if (available < request.length) {
-        if (_error != null) request.completer.completeError(_error!);
-        else if (_done) request.completer.completeError(const SocketException('LAN peer disconnected'));
-        else break;
+        if (_error != null) {
+          request.completer.completeError(_error!);
+        } else if (_done) {
+          request.completer.completeError(const SocketException('LAN peer disconnected'));
+        } else {
+          break;
+        }
         _requests.removeAt(0);
         continue;
       }
