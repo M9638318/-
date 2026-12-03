@@ -1,6 +1,9 @@
 name: DiagBuild
 
 on:
+  push:
+    paths:
+      - '.github/workflows/DiagBuild.yml'
   workflow_dispatch:
 
 permissions:
@@ -40,6 +43,6 @@ jobs:
           (cd mobile && flutter build apk --release --target-platform=android-arm64) > /tmp/build.txt 2>&1
           echo "BUILD_EXIT=$?" >> /tmp/build.txt
           echo "=== BUILD_EXIT line ==="
-          grep -E "BUILD_EXIT|FAILURE|error:|Error:|Exception|CMake Error|Gradle build failed|Exception|Could not|What went wrong|*> Task|_Check|cmake|FAILED" /tmp/build.txt | tail -50 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -E "BUILD_EXIT|FAILURE|error:|Error:|Exception|CMake Error|Gradle build failed|Could not|What went wrong|cmake|FAILED" /tmp/build.txt | tail -50 | while IFS= read -r line; do echo "::error::$line"; done
           echo "=== last 30 lines ==="
           tail -30 /tmp/build.txt | while IFS= read -r line; do echo "::warning::$line"; done
