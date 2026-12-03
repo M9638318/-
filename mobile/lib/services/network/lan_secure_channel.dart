@@ -276,12 +276,11 @@ class LanPairingClient {
     }
     final socket = await Socket.connect(address, port, timeout: const Duration(seconds: 5));
     socket.setOption(SocketOption.tcpNoDelay, true);
-    socket.setOption(SocketOption.keepAlive, true);
     try {
       final isPairing = existingPairKey == null;
       final keyPair = await _ecdh.newKeyPair();
-      final publicKey = await keyPair.extractPublicKey();
-      final clientPublic = publicKey.bytes;
+      final publicKey = await keyPair.extractPublicKey() as EcPublicKey;
+      final clientPublic = Uint8List.fromList([4, ...publicKey.x, ...publicKey.y]);
       if (clientPublic.length != 65 || clientPublic[0] != 4) {
         throw StateError('本地 P-256 公钥格式不受支持');
       }
@@ -306,7 +305,11 @@ class LanPairingClient {
       }
       final shared = await _ecdh.sharedSecretKey(
         keyPair: keyPair,
-        remotePublicKey: SimplePublicKey(serverPublic, type: KeyPairType.p256),
+        remotePublicKey: EcPublicKey(
+          x: serverPublic.sublist(1, 33),
+          y: serverPublic.sublist(33, 65),
+          type: KeyPairType.p256,
+        ),
       );
       final sharedBytes = await shared.extractBytes();
       final seed = isPairing ? pairingSecret! : existingPairKey!;
