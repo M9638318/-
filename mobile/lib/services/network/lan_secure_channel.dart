@@ -243,11 +243,17 @@ class LanPairingClient {
             existingPairKey: existing,
             pairingSecret: existing == null ? invite.secret : null,
           );
-        } catch (error) {
+        } catch (error, stackTrace) {
           lastError = error;
           LanPairingDiagnostics.record(
             '地址 $address 连接/握手失败：${error.runtimeType}: $error',
           );
+          // Stack trace identifies the exact operation that failed. It contains
+          // no invitation payload or cryptographic key material.
+          final traceLines = stackTrace.toString().split('\n').take(8);
+          for (final line in traceLines) {
+            LanPairingDiagnostics.record('异常堆栈：$line');
+          }
         }
       }
       final detail = lastError?.toString() ?? '未知连接错误';
@@ -310,17 +316,23 @@ class LanPairingClient {
         normalizedHostId.length < 6 || normalizedHostId.length > 64) {
       throw const FormatException('设备 ID 格式无效');
     }
+    LanPairingDiagnostics.record('阶段：开始 TCP Socket.connect');
     final socket = await Socket.connect(address, port, timeout: const Duration(seconds: 5));
     socket.setOption(SocketOption.tcpNoDelay, true);
     try {
+      LanPairingDiagnostics.record('阶段：TCP 连接已建立');
       final isPairing = existingPairKey == null;
+      LanPairingDiagnostics.record('阶段：开始生成 P-256 ECDH 密钥对');
       final keyPair = await _ecdh.newKeyPair();
+      LanPairingDiagnostics.record('阶段：P-256 ECDH 密钥对生成完成');
       final publicKey = await keyPair.extractPublicKey();
+      LanPairingDiagnostics.record('阶段：提取本机公钥完成');
       final clientPublic = Uint8List.fromList([4, ...publicKey.x, ...publicKey.y]);
       if (clientPublic.length != 65 || clientPublic[0] != 4) {
         throw StateError('本地 P-256 公钥格式不受支持');
       }
       final clientNonce = _randomBytes(32);
+      LanPairingDiagnostics.record('阶段：发送 client_hello');
       await _writePlain(socket, {
         'v': 1,
         'type': 'client_hello',
@@ -330,7 +342,9 @@ class LanPairingClient {
         'pub': base64Encode(clientPublic),
         'nonce': base64Encode(clientNonce),
       });
+      LanPairingDiagnostics.record('阶段：等待 Windows server_hello');
       final server = await _readPlain(socket);
+      LanPairingDiagnostics.record('阶段：收到 Windows server_hello');
       if (server['v'] != 1 || server['type'] != 'server_hello' || server['device_id'] != normalizedHostId) {
         throw const FormatException('电脑端身份校验失败');
       }
