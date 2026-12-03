@@ -45,20 +45,15 @@ target_include_directories(osmium_mobile_engine PRIVATE
     "${OSMIUM_MBEDTLS_DIR}/include"
 )
 
-# AAudio symbols are only referenced as function-pointer types via decltype,
-# never linked directly (the engine loads libaaudio.so with dlopen/dlsym at
-# runtime and degrades gracefully on API 24/25). NDK 28 headers mark AAudio
-# entry points as introduced-in-API-26, which makes decltype(&AAudio_xxx) a
-# hard error when the compile-time API level is 24. Compile this one file
-# against API 26 headers; runtime behavior is unchanged because symbols are
-# resolved dynamically and guarded by IsAvailable().
-set_source_files_properties(
-    AndroidAudioEngine.cpp
-    PROPERTIES COMPILE_DEFINITIONS "__ANDROID_API__=26"
-)
-
+# AAudio entry points are compiled against API 26 NDK headers so that
+# decltype(&AAudio_xxx) type queries pass the availability check. The library
+# itself is loaded with dlopen/dlsym at runtime and guarded by IsAvailable(),
+# so API 24/25 devices still load the engine and simply have no audio path.
+# minSdk stays 24 (see verify-lan-phase4.py). Defining this at target scope
+# keeps libc++/fortify headers consistent across all engine translation units.
 target_compile_definitions(osmium_mobile_engine PRIVATE
     OSMIUM_MOBILE_ANDROID=1
+    __ANDROID_API__=26
 )
 
 target_link_libraries(osmium_mobile_engine PRIVATE
