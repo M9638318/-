@@ -1,0 +1,85 @@
+name: Publish Diagnostic Release
+
+on:
+  push:
+    paths:
+      - '.github/workflows/Publish Diagnostic Release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Android artifact (Build Mobile run 47149444328)
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47149444328
+          name: Osmium-Mobile-ABI-Split-v1.2.2-755f028
+          path: stage/android
+
+      - name: Download Windows artifacts (Build and Package run 47149444230)
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47149444230
+          pattern: Osmium-*v1.2.2-755f028
+          path: stage/windows
+          merge-multiple: false
+
+      - name: Stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          echo "===== staged tree ====="
+          find stage -type f -printf '%p  %s bytes\n' | sort
+          find stage/android -name '*.apk' -exec cp {} release/ \;
+          find stage/windows -name '*.exe' -exec cp {} release/ \;
+          find stage/windows -name '*.zip' -exec cp {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          echo "===== release assets ====="
+          ls -lh release
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.2.2-diagnostic
+          name: Osmium LAN Edition v1.2.2-diagnostic (Phase4.1 Diagnostic 诊断版)
+          draft: false
+          prerelease: false
+          body: |
+            ## Osmium LAN Edition v1.2.2-diagnostic - Phase4.1 诊断版
+
+            这是专门用于**诊断局域网配对问题**的诊断版。在 Phase4.1 connectivity fix 基础上，Android 扫码流程增加内存诊断记录：扫码回调、二维码前缀识别、扫码页返回、空结果分支、候选 IP 连接/握手失败与成功状态；失败时显示可复制的诊断窗口。**诊断不记录二维码原文、邀请密钥、配对密钥或设备 ID**，用于定位“扫码后返回配对页但没有提示”的问题。
+
+            仅包含 **Android** 和 **Windows** 两个平台；不含 macOS。源码 commit `755f028`。
+
+            ### Android (v1.2.2+10, 最低 Android 7.0 / API 24)
+            三个分离 ABI APK，按设备 CPU 选择安装：
+            - `Osmium-Mobile-armeabi-v7a-v1.2.2-755f028.apk` - 32 位 ARM
+            - `Osmium-Mobile-arm64-v8a-v1.2.2-755f028.apk` - 64 位 ARM（大多数手机）
+            - `Osmium-Mobile-x86_64-v1.2.2-755f028.apk` - x86_64（模拟器/部分平板）
+
+            注：调试密钥签名的测试包；native 引擎通过 dlsym 动态加载 AAudio，兼容 Android 7。
+
+            ### Windows (v1.2.2, x64)
+            - 安装版：`Osmium_Setup_v1.2.2-755f028.exe`
+            - 便携版（含运行时）：`Osmium-Portable-v1.2.2-755f028.zip`
+            - 轻量版（需预装 .NET 8 Desktop Runtime + Windows App Runtime）：`Osmium-Lightweight-v1.2.2-755f028.zip`
+
+            ### 校验
+            `SHA256SUMS.txt` 包含全部二进制文件的 SHA-256 校验和，可用 `sha256sum -c SHA256SUMS.txt` 校验。
+
+            源码：https://github.com/M9638318/-
+          files: |
+            release/*.apk
+            release/*.exe
+            release/*.zip
+            release/SHA256SUMS.txt
