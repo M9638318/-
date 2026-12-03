@@ -11,6 +11,7 @@ import '../../core/models/osmium_settings.dart';
 import '../../core/theme/osmium_motion.dart';
 import '../../core/theme/osmium_theme.dart';
 import '../../services/session/remote_session_controller.dart';
+import '../../services/network/lan_pairing_diagnostics.dart';
 import '../../state/app_controller.dart';
 import 'lan_pairing_scan_page.dart';
 import '../shared/home_widgets.dart';
@@ -168,22 +169,80 @@ class _ConnectTabState extends ConsumerState<ConnectTab> {
 
 
   Future<void> _scanAndPairLan(AppController app) async {
-    final invite = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const LanPairingScanPage()),
-    );
-    if (!mounted || invite == null || invite.isEmpty) return;
+    LanPairingDiagnostics.reset();
+    LanPairingDiagnostics.record('打开 Android 内置扫码页面');
+    String? invite;
     try {
+      invite = await Navigator.of(context).push<String>(
+        MaterialPageRoute(builder: (_) => const LanPairingScanPage()),
+      );
+    } catch (error) {
+      LanPairingDiagnostics.record('扫码页面异常：${error.runtimeType}: $error');
+      if (mounted) await _showLanPairingDiagnostics('扫码页面发生异常');
+      return;
+    }
+
+    if (!mounted) {
+      LanPairingDiagnostics.record('配对页面已卸载，无法继续处理扫码结果');
+      return;
+    }
+    if (invite == null) {
+      LanPairingDiagnostics.record('扫码页面返回 null（没有交付二维码结果）');
+      await _showLanPairingDiagnostics('没有收到扫码结果');
+      return;
+    }
+    if (invite.isEmpty) {
+      LanPairingDiagnostics.record('扫码页面返回空字符串');
+      await _showLanPairingDiagnostics('收到的扫码内容为空');
+      return;
+    }
+
+    LanPairingDiagnostics.record(
+      '配对页面已收到扫码结果；长度：${invite.length}；前缀匹配：${invite.startsWith('OSMIUM-LAN1:')}',
+    );
+    try {
+      LanPairingDiagnostics.record('开始调用局域网安全配对流程');
       final peerName = await app.pairLanInvitation(invite);
+      LanPairingDiagnostics.record('配对流程成功');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('已安全配对：$peerName。电脑已保存此手机的授权密钥。')),
       );
     } catch (error) {
+      LanPairingDiagnostics.record('配对失败：${error.runtimeType}: $error');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('局域网配对失败：$error')),
-      );
+      await _showLanPairingDiagnostics('局域网配对失败');
     }
+  }
+
+  Future<void> _showLanPairingDiagnostics(String title) async {
+    if (!mounted) return;
+    final details = LanPairingDiagnostics.exportText();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(child: SelectableText(details)),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: details));
+              if (dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('诊断信息已复制；内容不包含配对密钥')),
+                );
+              }
+            },
+            child: const Text('复制诊断信息'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildLanOnlyPage(BuildContext context, AppController app) {

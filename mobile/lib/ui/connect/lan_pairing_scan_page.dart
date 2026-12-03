@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../services/network/lan_pairing_diagnostics.dart';
+
 class LanPairingScanPage extends StatefulWidget {
   const LanPairingScanPage({super.key});
 
@@ -28,18 +30,31 @@ class _LanPairingScanPageState extends State<LanPairingScanPage> {
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     if (_busy || !mounted) return;
+    LanPairingDiagnostics.record('扫码回调触发');
     final raw = capture.barcodes
         .map((barcode) => barcode.rawValue?.trim())
         .whereType<String>()
         .where((value) => value.startsWith('OSMIUM-LAN1:'))
         .firstOrNull;
     if (raw == null) {
+      LanPairingDiagnostics.record('扫码结果不匹配 Osmium 邀请前缀');
       _showNotice('请扫描 Windows 端“局域网设备配对”生成的二维码');
       return;
     }
     _busy = true;
-    await _scanner.stop();
-    if (mounted) Navigator.of(context).pop(raw);
+    LanPairingDiagnostics.record('已识别 Osmium 邀请二维码；原文未记录');
+    try {
+      await _scanner.stop();
+      LanPairingDiagnostics.record('相机扫描已停止');
+    } catch (error) {
+      LanPairingDiagnostics.record('停止相机时发生异常：${error.runtimeType}');
+    }
+    if (mounted) {
+      LanPairingDiagnostics.record('扫码页准备返回配对页面');
+      Navigator.of(context).pop(raw);
+    } else {
+      LanPairingDiagnostics.record('扫码页已卸载，未能返回结果');
+    }
   }
 
   void _showNotice(String text) {

@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'lan_pairing_diagnostics.dart';
+
 import '../storage/secure_storage_service.dart';
 
 class LanPairingInvite {
@@ -229,6 +231,7 @@ class LanPairingClient {
       // same time. The invitation carries every address on which the broker is
       // actually listening; try them in order instead of trusting one NIC.
       for (final address in invite.addresses) {
+        LanPairingDiagnostics.record('尝试连接 Windows：$address:${invite.port}');
         try {
           return await _connect(
             address: address,
@@ -242,9 +245,13 @@ class LanPairingClient {
           );
         } catch (error) {
           lastError = error;
+          LanPairingDiagnostics.record(
+            '地址 $address 连接/握手失败：${error.runtimeType}: $error',
+          );
         }
       }
       final detail = lastError?.toString() ?? '未知连接错误';
+      LanPairingDiagnostics.record('所有候选地址均失败；候选数量：${invite.addresses.length}');
       throw SocketException(
         '无法连接 Windows 局域网配对服务。已尝试地址：${invite.addresses.join(', ')}。'
         '请确认 Windows Osmium 正在运行、网络设为“专用”、TCP 47992 入站规则已启用，'
@@ -361,7 +368,7 @@ class LanPairingClient {
 
       final pairKey = isPairing
           ? await _derive(sharedBytes, salt, _pairSaltInfo)
-          : Uint8List.fromList(existingPairKey);
+          : Uint8List.fromList(existingPairKey!);
       if (isPairing) await storage.saveLanPairingKey(normalizedHostId, pairKey);
       final sessionKey = await _derive(
         sharedBytes,
@@ -514,13 +521,9 @@ class _SocketReader {
       final request = _requests.first;
       final available = _chunks.fold<int>(0, (sum, chunk) => sum + chunk.length) - _headOffset;
       if (available < request.length) {
-        if (_error != null) {
-          request.completer.completeError(_error!);
-        } else if (_done) {
-          request.completer.completeError(const SocketException('LAN peer disconnected'));
-        } else {
-          break;
-        }
+        if (_error != null) request.completer.completeError(_error!);
+        else if (_done) request.completer.completeError(const SocketException('LAN peer disconnected'));
+        else break;
         _requests.removeAt(0);
         continue;
       }

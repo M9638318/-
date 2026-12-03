@@ -29,3 +29,7 @@ Android 重新构建三个 ABI APK；Windows 重新构建完整版本和轻量�
 ## 验证边界
 
 静态门禁、协议向量、工程 XML/YAML 检查通过；Android 定向广播 Kotlin 逻辑已用本机 Kotlin/JVM 编译检查。当前环境未安装 .NET SDK、Flutter SDK、Dart SDK，也没有用户的 Windows/Android 实体网络，因此没有声称真实 APK/EXE 编译或真机互通通过。
+
+## Phase 4.1 Diagnostic 增补
+
+Android 扫码流程增加内存诊断记录：扫码回调、二维码前缀识别、扫码页返回、空结果分支、候选 IP 连接/握手失败与成功状态。失败时显示可复制诊断窗口。诊断不记录二维码原文、邀请密钥、配对密钥或设备 ID。此增补用于定位“扫码后返回配对页但没有提示”的问题。
