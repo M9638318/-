@@ -1,0 +1,41 @@
+name: Diag Analyze Capture
+
+on:
+  push:
+    paths:
+      - '.github/workflows/Diag Analyze Capture.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: pub get
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: analyzer
+        working-directory: mobile
+        run: |
+          set +e
+          flutter analyze --no-pub > /tmp/an.txt 2>&1
+          echo "EXIT=$?"
+          echo "=====ANALYZER_BEGIN====="
+          cat /tmp/an.txt
+          echo "=====ANALYZER_END====="
+          while IFS= read -r line; do
+            case "$line" in
+              *".dart:"*) echo "::error::$line" ;;
+            esac
+          done < /tmp/an.txt
