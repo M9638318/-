@@ -95,6 +95,9 @@ jobs:
       - name: Verify LAN Phase 4 security and transport path
         run: python3 scripts/verify-lan-phase4.py
 
+      - name: Verify LAN QR and discovery connectivity repair
+        run: python3 scripts/verify-lan-connectivity-fix.py
+
       - name: Run Flutter analyzer
         working-directory: mobile
         run: flutter analyze --no-pub
